@@ -1,0 +1,41 @@
+name: Build YSYIconCard
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Toolchain info
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install ldid (best effort)
+        continue-on-error: true
+        run: brew install ldid || echo "ldid unavailable, fall back to codesign"
+
+      - name: Build dylib
+        run: bash build.sh
+
+      - name: Verify Mach-O
+        run: |
+          lipo -info out/YSYIconCard.dylib
+          otool -L out/YSYIconCard.dylib | head -20
+          du -h out/YSYIconCard.dylib
+          cat out/SHA256SUMS.txt
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: YSYIconCard
+          path: out/**
+          if-no-files-found: error

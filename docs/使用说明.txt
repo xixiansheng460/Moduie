@@ -1,0 +1,39 @@
+YSYIconCard.dylib  —  有兽焉 · 图标卡片模块  for LiveContainer
+============================================================
+
+一、安装（4 步）
+1. 打开 LiveContainer，切到 Tweaks（插件）标签页，停在“全局根目录”，
+   不要放进某个 App 的子文件夹。
+2. 点右上角 + / Import Tweak，选择 YSYIconCard.dylib 导入。
+3. 全局 Tweaks 目录的条目数必须 >= 2。目录里只有这一个 dylib 时，
+   LiveContainer 的 TweakLoader 会跳过加载；放一个空占位文件即可。
+4. 在 Tweaks 页面点“签名”按钮，用当前证书给 YSYIconCard.dylib 重签。
+   （未重签的 ad-hoc dylib 会被 iOS 拒绝加载）
+
+二、打开宿主注入
+5. Settings 页面滚到底部，连续点版本号 5 次，打开 Developer Settings。
+6. 打开 “Load Tweaks to LiveContainer Itself（向 LiveContainer 自身加载插件）”。
+7. 从后台彻底划掉 LiveContainer，然后重新打开。
+
+三、看效果
+App 列表里每个图标外面会多一层米黄色的圆角卡片，右下角有淡淡的爪印；
+深色模式下自动换成墨底金边。首次打开可能出现一两秒的重绘延迟，属正常。
+
+四、配置（可选）
+首次运行会在 LiveContainer 的 Documents 目录生成 YSYIconCard.conf：
+   enabled=1        1 开启 / 0 关闭
+   preset=-1        -1 跟随系统 / 0 宣纸 / 1 墨夜 / 2 绒雾
+   paw=1            1 显示爪印水印 / 0 不显示
+   padding=0.10     卡片内边距比例（0.04 ~ 0.20）
+   radius=0.30      卡片圆角比例（0.20 ~ 0.42）
+改完保存，重启 LiveContainer 生效。
+
+五、关闭与卸载
+- Tweaks 页把 YSYIconCard 禁用（文件名会变成 .disabled），或直接删除；
+- 或关闭 “Load Tweaks to LiveContainer Itself”；
+- 日志在 Library/Logs/YSYIconCard.log，出问题先看这里。
+
+六、说明
+本模块只改动图标展示层（-［LCAppInfo iconIsDarkIcon:］的返回值），
+不修改任何 IPA、Bundle ID、签名、JIT 与容器数据。
+“Add to Home Screen” 生成的桌面图标不受影响，仍是原版图标。
