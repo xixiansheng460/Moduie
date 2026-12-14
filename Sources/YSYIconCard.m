@@ -113,7 +113,6 @@ UIImage *YSYIconCardCompose(UIImage *src, BOOL darkIcon) {
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
     format.scale = scale;
     format.opaque = NO;
-    format.prefersExtendedRange = NO;
 
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
 
