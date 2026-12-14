@@ -24,19 +24,19 @@ static void YSYResolvePaint(NSInteger preset, BOOL dark,
         case 1: // 墨夜：深墨底 + 鎏金描边
             *card = YSYHexColor(0x2A2118, 1.0);
             *border = YSYHexColor(0xC9A24B, 0.55);
-            *paw = YSYHexColor(0xC9A24B, 0.22);
+            *paw = YSYHexColor(0xC9A24B, 0.42);
             *shadow = YSYHexColor(0x000000, 0.45);
             break;
         case 2: // 绒雾：淡紫灰
             if (dark) {
                 *card = YSYHexColor(0x241F2B, 1.0);
                 *border = YSYHexColor(0x9A88B8, 0.45);
-                *paw = YSYHexColor(0xA79BC0, 0.22);
+                *paw = YSYHexColor(0xA79BC0, 0.42);
                 *shadow = YSYHexColor(0x000000, 0.45);
             } else {
                 *card = YSYHexColor(0xF1ECF6, 1.0);
                 *border = YSYHexColor(0x8E7AA8, 0.45);
-                *paw = YSYHexColor(0x8E7AA8, 0.22);
+                *paw = YSYHexColor(0x8E7AA8, 0.42);
                 *shadow = YSYHexColor(0x4A3D5C, 0.16);
             }
             break;
@@ -44,12 +44,12 @@ static void YSYResolvePaint(NSInteger preset, BOOL dark,
             if (dark) {
                 *card = YSYHexColor(0x241E18, 1.0);
                 *border = YSYHexColor(0xD2695A, 0.42);
-                *paw = YSYHexColor(0xC9A24B, 0.22);
+                *paw = YSYHexColor(0xC9A24B, 0.42);
                 *shadow = YSYHexColor(0x000000, 0.45);
             } else {
                 *card = YSYHexColor(0xFBF3E4, 1.0);
-                *border = YSYHexColor(0xC0392B, 0.42);
-                *paw = YSYHexColor(0xC08A3E, 0.22);
+                *border = YSYHexColor(0xC0392B, 0.50);
+                *paw = YSYHexColor(0xC08A3E, 0.42);
                 *shadow = YSYHexColor(0x6B4A2A, 0.18);
             }
             break;
@@ -154,7 +154,7 @@ UIImage *YSYIconCardCompose(UIImage *src, BOOL darkIcon) {
 
         // 3. 爪印水印（贴在图标右下角，低透明度）
         if (drawPaw) {
-            CGFloat pawSide = unit * 0.085;
+            CGFloat pawSide = unit * 0.100;
             CGRect pawBox = CGRectMake(CGRectGetMaxX(inner) - pawSide * 1.18,
                                        CGRectGetMaxY(inner) - pawSide * 1.18,
                                        pawSide, pawSide);

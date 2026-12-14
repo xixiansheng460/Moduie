@@ -23,7 +23,7 @@ App 列表里每个图标外面会多一层米黄色的圆角卡片，右下角�
 首次运行会在 LiveContainer 的 Documents 目录生成 YSYIconCard.conf：
    enabled=1        1 开启 / 0 关闭
    preset=-1        -1 跟随系统 / 0 宣纸 / 1 墨夜 / 2 绒雾
-   paw=1            1 显示爪印水印 / 0 不显示
+   paw=0            1 显示爪印水印 / 0 不显示（默认 0）
    padding=0.10     卡片内边距比例（0.04 ~ 0.20）
    radius=0.30      卡片圆角比例（0.20 ~ 0.42）
 改完保存，重启 LiveContainer 生效。

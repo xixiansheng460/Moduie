@@ -10,7 +10,7 @@ static NSString *const kYSYConfTemplate =
 @"# radius   卡片圆角比例（0.20 ~ 0.42）\n"
 @"enabled=1\n"
 @"preset=-1\n"
-@"paw=1\n"
+@"paw=0\n"
 @"padding=0.10\n"
 @"radius=0.30\n";
 
@@ -90,7 +90,7 @@ BOOL YSYConfigForce(void) {
 }
 
 BOOL YSYConfigPaw(void) {
-    return YSYConfBool(@"paw", YES);
+    return YSYConfBool(@"paw", NO);
 }
 
 NSInteger YSYConfigPreset(void) {
