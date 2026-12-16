@@ -3,8 +3,8 @@
 
 #import <dlfcn.h>
 #import <mach-o/dyld.h>
-#import <mach-o/getsect.h>
 #import <mach-o/loader.h>
+#import <string.h>
 
 // 资源包格式（小端）：
 //   magic   "YSYGRID1" (8 bytes)
@@ -29,6 +29,37 @@ static uint32_t YGMReadU32(const uint8_t *p) {
     return v;
 }
 
+/// 手动遍历自身 Mach-O 的 load commands，定位 __DATA,__ysy_assets 段
+static const uint8_t *YGMLocateSection(const void *base, const char *segName, const char *sectName, size_t *outSize) {
+    const struct mach_header_64 *mh = (const struct mach_header_64 *)base;
+    if (!mh || mh->magic != MH_MAGIC_64) {
+        return NULL;
+    }
+    uint64_t textVMAddr = 0;
+    const struct load_command *cmd = (const struct load_command *)((const uint8_t *)mh + sizeof(struct mach_header_64));
+    for (uint32_t i = 0; i < mh->ncmds; i++) {
+        if (cmd->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *seg = (const struct segment_command_64 *)cmd;
+            if (strncmp(seg->segname, "__TEXT", 16) == 0) {
+                textVMAddr = seg->vmaddr;
+            }
+            if (strncmp(seg->segname, segName, 16) == 0) {
+                const struct section_64 *sec = (const struct section_64 *)((const uint8_t *)seg + sizeof(struct segment_command_64));
+                for (uint32_t j = 0; j < seg->nsects; j++, sec++) {
+                    if (strncmp(sec->sectname, sectName, 16) == 0) {
+                        if (outSize) {
+                            *outSize = (size_t)sec->size;
+                        }
+                        return (const uint8_t *)base + (sec->addr - textVMAddr);
+                    }
+                }
+            }
+        }
+        cmd = (const struct load_command *)((const uint8_t *)cmd + cmd->cmdsize);
+    }
+    return NULL;
+}
+
 static void YGMLoadPack(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -42,16 +73,13 @@ static void YGMLoadPack(void) {
             return;
         }
 
-        unsigned long size = 0;
-        const struct section_64 *sec = getsectiondata_64((const struct mach_header_64 *)info.dli_fbase,
-                                                         "__DATA", "__ysy_assets", &size);
-        if (!sec || size == 0) {
+        size_t size = 0;
+        const uint8_t *pack = YGMLocateSection(info.dli_fbase, "__DATA", "__ysy_assets", &size);
+        if (!pack || size < 12) {
             YGMLog(@"dylib 中未找到 __DATA,__ysy_assets 段");
             return;
         }
-
-        const uint8_t *pack = (const uint8_t *)info.dli_fbase + sec->offset;
-        if (size < 12 || memcmp(pack, "YSYGRID1", 8) != 0) {
+        if (memcmp(pack, "YSYGRID1", 8) != 0) {
             YGMLog(@"素材包格式不正确");
             return;
         }
