@@ -1,0 +1,35 @@
+有兽焉网格模块 YSYGridMenu · 使用说明
+====================================
+
+一、这是什么
+· 一个 LiveContainer 悬浮网格模块：桌面/界面右下侧常驻一颗圆形悬浮球（皮皮头像），
+  点一下弹出宫格面板，每个格子以有兽焉角色图做底，App 的真实图标按红框槽位贴在角色图上。
+· 点格子直接启动对应的 LiveContainer App；拖动悬浮球可摆在屏幕左右任一侧。
+· 模块内嵌 7 张角色图（皮皮 / 辟邪 / 谛听 / 核桃 / 兔爷 / 小骷1 / 小骷2），按 App 顺序循环使用。
+
+二、安装（需要 LiveContainer 3.8 及以上）
+1. 把 YSYGridMenu.dylib 放进 LiveContainer 的 Tweaks 全局根目录。
+   注意：TweakLoader 在全局 Tweaks 目录条目 ≤1 时不会加载，请确保目录里至少还有另一个文件/文件夹。
+2. 在 LiveContainer 的 Tweaks 页点「签名」，用你的证书重签（若已自动签名可跳过）。
+3. 打开 LiveContainer → 设置(Settings) 底部连点版本号 5 次 → Developer Settings →
+   打开「Load Tweaks to LiveContainer Itself」。
+4. 杀掉 LiveContainer 后台重新打开，右侧出现皮皮悬浮球即生效。
+
+三、配置
+首次启动后会自动生成配置文件：Documents/YSYGridMenu.conf（修改后重启 LiveContainer 生效）
+  enabled=1      1 开启 / 0 关闭
+  columns=3      网格列数（2 ~ 5）
+  tileSize=112   每个格子的边长（pt，72 ~ 150）
+  showName=1     1 显示 App 名称 / 0 隐藏
+  dim=0.35       弹出时背景遮罩深浅（0 ~ 0.8）
+  ballSize=60    悬浮球直径（pt，46 ~ 84）
+  title=有兽焉   面板标题
+  force=0        调试用：非 LiveContainer 宿主也强制加载（一般不要开）
+
+四、图标槽位（已写死在代码里，与皮皮批注图红框内沿一致）
+  x = 63.28%    y = 50.73%    宽 = 31.54%    高 = 31.49%（相对角色图边长）
+  7 张角色图构图一致，共用同一槽位比例。
+
+五、日志
+  Documents（App 沙盒）Library/Logs/YSYGridMenu.log
+  可查看素材包加载、扫描到的 App 数量、启动结果等信息。

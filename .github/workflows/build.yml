@@ -1,4 +1,4 @@
-name: Build YSYIconCard
+name: Build YSY Mods
 
 on:
   push:
@@ -23,19 +23,36 @@ jobs:
         continue-on-error: true
         run: brew install ldid || echo "ldid unavailable, fall back to codesign"
 
-      - name: Build dylib
+      - name: Build dylibs
         run: bash build.sh
 
       - name: Verify Mach-O
         run: |
           lipo -info out/YSYIconCard.dylib
-          otool -L out/YSYIconCard.dylib | head -20
-          du -h out/YSYIconCard.dylib
+          lipo -info out/YSYGridMenu.dylib
+          otool -L out/YSYGridMenu.dylib | head -20
+          otool -l out/YSYGridMenu.dylib | grep -A3 __ysy_assets || true
+          du -h out/YSYIconCard.dylib out/YSYGridMenu.dylib
           cat out/SHA256SUMS.txt
 
-      - name: Upload artifact
+      - name: Upload YSYIconCard
         uses: actions/upload-artifact@v4
         with:
           name: YSYIconCard
-          path: out/**
+          path: |
+            out/YSYIconCard.dylib
+            out/YSYIconCard.zip
+            out/使用说明.txt
+            out/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Upload YSYGridMenu
+        uses: actions/upload-artifact@v4
+        with:
+          name: YSYGridMenu
+          path: |
+            out/YSYGridMenu.dylib
+            out/YSYGridMenu.zip
+            out/使用说明-网格模块.txt
+            out/SHA256SUMS.txt
           if-no-files-found: error
