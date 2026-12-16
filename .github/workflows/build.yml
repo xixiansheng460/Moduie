@@ -19,9 +19,6 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-path
           xcrun --sdk iphoneos --show-sdk-version
 
-      - name: Install ldid (best effort)
-        continue-on-error: true
-        run: brew install ldid || echo "ldid unavailable, fall back to codesign"
 
       - name: Build dylibs
         run: bash build.sh
