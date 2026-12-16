@@ -1,4 +1,5 @@
 #import "YGMOverlay.h"
+#import <QuartzCore/QuartzCore.h>
 #import "YGMDefines.h"
 #import "YGMConfig.h"
 #import "YGMAssets.h"
