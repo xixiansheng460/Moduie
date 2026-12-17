@@ -366,11 +366,9 @@ static const NSInteger kYGMHostMaxDepth = 12;
     cfg.title = @"返回网格";
     cfg.imagePadding = 6.0;
     cfg.contentInsets = NSDirectionalEdgeInsetsMake(9.0, 14.0, 9.0, 16.0);
-    cfg.titleTextAttributesTransformer = ^NSMutableAttributedString *(NSAttributedString *incoming) {
-        NSMutableAttributedString *out = [incoming mutableCopy];
-        [out addAttribute:NSFontAttributeName
-                     value:[UIFont systemFontOfSize:14.0 weight:UIFontWeightSemibold]
-                     range:NSMakeRange(0, out.length)];
+    cfg.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey, id> *(NSDictionary<NSAttributedStringKey, id> *incoming) {
+        NSMutableDictionary<NSAttributedStringKey, id> *out = [incoming mutableCopy];
+        out[NSFontAttributeName] = [UIFont systemFontOfSize:14.0 weight:UIFontWeightSemibold];
         return out;
     };
     b.configuration = cfg;
