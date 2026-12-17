@@ -350,6 +350,14 @@ static const NSInteger kYGMHostMaxDepth = 12;
     [self.gridVC refreshState];
 }
 
+- (BOOL)isNativeMode {
+    return self.nativeMode;
+}
+
+- (BOOL)isWidgetHidden {
+    return self.widgetHidden;
+}
+
 - (void)setNativeMode:(BOOL)native {
     _nativeMode = native;
     [[NSUserDefaults standardUserDefaults] setBool:native forKey:kYGMNativeModeKey];

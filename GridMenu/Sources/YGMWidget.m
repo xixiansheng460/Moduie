@@ -5,8 +5,8 @@
 #import "YGMAssets.h"
 #import "YGMManager.h"
 
-static NSString *const kYGMWidgetXKey = @"YSYGridMenu.ballCenterX";
-static NSString *const kYGMWidgetYKey = @"YSYGridMenu.ballCenterY";
+static NSString *const YGMWidgetXKey = @"YSYGridMenu.ballCenterX";
+static NSString *const YGMWidgetYKey = @"YSYGridMenu.ballCenterY";
 static const CGFloat kYGMWidgetShadowMargin = 8.0;
 
 @class YGMWidget;
@@ -136,7 +136,6 @@ static const CGFloat kYGMWidgetShadowMargin = 8.0;
 
 - (void)layoutMenuInBounds:(CGRect)bounds {
     CGFloat W = bounds.size.width;
-    CGFloat H = bounds.size.height;
     CGFloat cardW = MIN(280.0, W - 48.0);
     CGFloat pad = 18.0;
     CGFloat btnH = 46.0;
