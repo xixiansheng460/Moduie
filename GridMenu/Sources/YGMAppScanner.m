@@ -199,18 +199,51 @@ static UIImage *YGMFindIconFileInBundle(NSString *bundlePath) {
     return result;
 }
 
-+ (void)launchApp:(YGMAppItem *)app completion:(void (^)(BOOL success, NSString *message))completion {
-    if (!app) {
-        if (completion) completion(NO, @"无效的 App");
-        return;
+/// 走 LiveContainer 原生 deep link：LCAppListView 收到后调用 LCAppModel.runApp，
+/// 这样多任务模式、微珠（LCFloatingMenu）后台管理、共享实例转发、签名、锁定验证都会按 LC 原生逻辑执行。
++ (BOOL)openNativeLaunchURLForApp:(YGMAppItem *)app {
+    if (app.relativePath.length == 0) {
+        return NO;
     }
+    NSString *scheme = @"livecontainer";
+    Class utils = NSClassFromString(@"LCUtils");
+    if (utils && [utils respondsToSelector:@selector(appUrlScheme)]) {
+        NSString *s = ((NSString *(*)(id, SEL))objc_msgSend)((id)utils, @selector(appUrlScheme));
+        if (s.length > 0) {
+            scheme = s;
+        }
+    }
+    NSURLComponents *components = [NSURLComponents componentsWithString:[NSString stringWithFormat:@"%@://livecontainer-launch", scheme]];
+    NSMutableArray<NSURLQueryItem *> *items = [NSMutableArray array];
+    [items addObject:[NSURLQueryItem queryItemWithName:@"bundle-name" value:app.relativePath]];
+    if (app.dataUUID.length > 0) {
+        [items addObject:[NSURLQueryItem queryItemWithName:@"container-folder-name" value:app.dataUUID]];
+    }
+    components.queryItems = items;
+    NSURL *url = components.URL;
+    if (!url) {
+        return NO;
+    }
+    YGMLog(@"通过 LC 原生通道启动 %@ -> %@", app.name, url.absoluteString);
+    [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:^(BOOL success) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!success) {
+                YGMLog(@"deep link 未被系统接受，回退到直接启动通道：%@", app.name);
+                [self directLaunchApp:app completion:nil];
+            }
+        });
+    }];
+    return YES;
+}
 
+/// 旧通道（兜底）：直接设置 selected/selectedContainer 后调用 LCSharedUtils。
+/// 注意：这条路径不会走 LCAppModel.runApp，会跳过 LC 多任务模式与微珠的后台窗口管理。
++ (void)directLaunchApp:(YGMAppItem *)app completion:(void (^)(BOOL success, NSString *message))completion {
     void (^finish)(BOOL, NSString *) = ^(BOOL ok, NSString *msg) {
         if (completion) {
             completion(ok, msg);
         }
     };
-
     dispatch_async(dispatch_get_main_queue(), ^{
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
         if (app.relativePath.length) {
@@ -232,7 +265,7 @@ static UIImage *YGMFindIconFileInBundle(NSString *bundlePath) {
                 }
                 BOOL (*fn)(id, SEL, NSUInteger) = (void *)objc_msgSend;
                 BOOL ok = fn((id)shared, sel, app.classicMode);
-                YGMLog(@"启动 %@(%@) -> %@", app.name, app.bundleID, ok ? @"已发出" : @"失败");
+                YGMLog(@"直启 %@(%@) -> %@", app.name, app.bundleID, ok ? @"已发出" : @"失败");
                 finish(ok, ok ? @"已发出启动请求" : @"LiveContainer 拒绝了启动请求");
             });
         };
@@ -264,6 +297,32 @@ static UIImage *YGMFindIconFileInBundle(NSString *bundlePath) {
             doLaunch();
         }
     });
+}
+
++ (void)launchApp:(YGMAppItem *)app completion:(void (^)(BOOL success, NSString *message))completion {
+    if (!app) {
+        if (completion) completion(NO, @"无效的 App");
+        return;
+    }
+
+    void (^finish)(BOOL, NSString *) = ^(BOOL ok, NSString *msg) {
+        if (completion) {
+            completion(ok, msg);
+        }
+    };
+
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self launchApp:app completion:completion];
+        });
+        return;
+    }
+
+    if ([self openNativeLaunchURLForApp:app]) {
+        finish(YES, nil);
+        return;
+    }
+    [self directLaunchApp:app completion:completion];
 }
 
 @end

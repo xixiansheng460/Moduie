@@ -12,6 +12,7 @@ static const NSInteger kYGMHostMaxDepth = 12;
 @interface YGMManager ()
 @property (nonatomic, strong) NSTimer *timer;
 @property (nonatomic, strong) YGMGridViewController *gridVC;
+@property (nonatomic, strong) UIButton *returnButton;
 @property (nonatomic, weak) UIViewController *hostVC;
 @property (nonatomic, assign) BOOL nativeMode;
 @property (nonatomic, assign) BOOL widgetHidden;
@@ -305,6 +306,10 @@ static const NSInteger kYGMHostMaxDepth = 12;
         [self.gridVC removeFromParentViewController];
         self.gridVC = nil;
     }
+    if (self.returnButton) {
+        [self.returnButton removeFromSuperview];
+        self.returnButton = nil;
+    }
 
     YGMGridViewController *grid = [[YGMGridViewController alloc] init];
     self.gridVC = grid;
@@ -323,8 +328,20 @@ static const NSInteger kYGMHostMaxDepth = 12;
     ]];
     [grid didMoveToParentViewController:host];
 
+    // 原版布局下常驻的「返回网格」按钮：与挂件显隐解耦，避免隐藏挂件后回不来
+    UIButton *ret = [self makeReturnButton];
+    self.returnButton = ret;
+    [hostView addSubview:ret];
+    [NSLayoutConstraint activateConstraints:@[
+        [ret.trailingAnchor constraintEqualToAnchor:hostView.trailingAnchor constant:-16.0],
+        [ret.bottomAnchor constraintEqualToAnchor:hostView.safeAreaLayoutGuide.bottomAnchor constant:-12.0],
+    ]];
+
     gridView.hidden = self.nativeMode;
-    if (!self.nativeMode) {
+    ret.hidden = !self.nativeMode;
+    if (self.nativeMode) {
+        [hostView bringSubviewToFront:ret];
+    } else {
         [hostView bringSubviewToFront:gridView];
     }
     [grid refreshState];
@@ -339,12 +356,50 @@ static const NSInteger kYGMHostMaxDepth = 12;
 
 #pragma mark - 状态切换
 
+- (UIButton *)makeReturnButton {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIButtonConfiguration *cfg = [UIButtonConfiguration filledButtonConfiguration];
+    cfg.baseBackgroundColor = YGMHexColor(0x3B6FE0, 0.96);
+    cfg.baseForegroundColor = [UIColor whiteColor];
+    cfg.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    cfg.image = [UIImage systemImageNamed:@"square.grid.3x3.fill"];
+    cfg.title = @"返回网格";
+    cfg.imagePadding = 6.0;
+    cfg.contentInsets = NSDirectionalEdgeInsetsMake(9.0, 14.0, 9.0, 16.0);
+    cfg.titleTextAttributesTransformer = ^NSMutableAttributedString *(NSAttributedString *incoming) {
+        NSMutableAttributedString *out = [incoming mutableCopy];
+        [out addAttribute:NSFontAttributeName
+                     value:[UIFont systemFontOfSize:14.0 weight:UIFontWeightSemibold]
+                     range:NSMakeRange(0, out.length)];
+        return out;
+    };
+    b.configuration = cfg;
+    b.translatesAutoresizingMaskIntoConstraints = NO;
+    b.layer.shadowColor = [UIColor blackColor].CGColor;
+    b.layer.shadowOpacity = 0.22;
+    b.layer.shadowRadius = 10.0;
+    b.layer.shadowOffset = CGSizeMake(0, 4);
+    [b addTarget:self action:@selector(onReturnButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    return b;
+}
+
+- (void)onReturnButtonTapped {
+    YGMLog(@"点击「返回网格」");
+    [self setNativeMode:NO];
+}
+
 - (void)applyLayoutMode {
     if (self.gridVC && self.gridVC.view.superview) {
         self.gridVC.view.hidden = self.nativeMode;
         if (!self.nativeMode) {
             [self.gridVC.view.superview bringSubviewToFront:self.gridVC.view];
             [self.gridVC reloadApps];
+        }
+    }
+    if (self.returnButton && self.returnButton.superview) {
+        self.returnButton.hidden = !self.nativeMode;
+        if (self.nativeMode) {
+            [self.returnButton.superview bringSubviewToFront:self.returnButton];
         }
     }
     [self.gridVC refreshState];

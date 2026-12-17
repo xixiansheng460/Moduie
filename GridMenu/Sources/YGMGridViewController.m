@@ -141,7 +141,7 @@
 
 - (void)refreshState {
     BOOL native = [[YGMManager shared] isNativeMode];
-    [self.layoutButton setTitle:(native ? @"主题宫格" : @"原版布局") forState:UIControlStateNormal];
+    [self.layoutButton setTitle:(native ? @"主题宫格" : @"恢复原生") forState:UIControlStateNormal];
     BOOL hidden = [[YGMManager shared] isWidgetHidden];
     [self.widgetButton setTitle:(hidden ? @"显示挂件" : @"隐藏挂件") forState:UIControlStateNormal];
 }

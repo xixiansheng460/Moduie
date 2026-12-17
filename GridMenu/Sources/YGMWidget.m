@@ -166,7 +166,8 @@ static const CGFloat kYGMWidgetShadowMargin = 8.0;
 - (void)updateMenuButtons {
     BOOL native = [[YGMManager shared] isNativeMode];
     [self.modeButton setTitle:(native ? @"切换到主题宫格" : @"切换到原版布局") forState:UIControlStateNormal];
-    self.hideButton.hidden = native; // 原版布局下不提供隐藏，避免挂件消失后无法切回主题
+    // 原版布局下已有常驻的「返回网格」按钮，因此挂件在任何模式下都可以隐藏
+    self.hideButton.hidden = NO;
 }
 
 - (void)openMenu {
@@ -256,9 +257,6 @@ static const CGFloat kYGMWidgetShadowMargin = 8.0;
 }
 
 - (void)onHideTapped {
-    if ([[YGMManager shared] isNativeMode]) {
-        return;
-    }
     [self closeMenuImmediately];
     [[YGMManager shared] setWidgetHidden:YES];
 }
@@ -457,7 +455,8 @@ static const CGFloat kYGMWidgetShadowMargin = 8.0;
     self.root = root;
 
     UIWindow *w = [[UIWindow alloc] initWithWindowScene:scene];
-    w.windowLevel = UIWindowLevelAlert - 2.0;
+    // 低于系统弹窗/微珠等较高层级窗口，避免与后台管理模块抢层级
+    w.windowLevel = UIWindowLevelNormal + 10.0;
     w.backgroundColor = [UIColor clearColor];
     w.opaque = NO;
     w.rootViewController = root;
