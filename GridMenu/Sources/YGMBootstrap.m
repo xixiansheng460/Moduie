@@ -1,7 +1,7 @@
 #import "YGMDefines.h"
 #import "YGMConfig.h"
 #import "YGMAssets.h"
-#import "YGMOverlay.h"
+#import "YGMManager.h"
 
 __attribute__((constructor)) static void YGMBootstrap(void) {
     @autoreleasepool {
@@ -15,11 +15,11 @@ __attribute__((constructor)) static void YGMBootstrap(void) {
         }
 
         if (!YGMConfigEnabled()) {
-            YGMLog(@"配置 enabled=0，网格模块已关闭");
+            YGMLog(@"配置 enabled=0，主题宫格模块已关闭");
             return;
         }
 
-        YGMLog(@"加载到 %@ (%@) | 角色素材=%lu 张 | 列数=%ld 格子=%.0fpt 球=%.0fpt | 槽位 x=%.4f y=%.4f w=%.4f h=%.4f | 配置=%@",
+        YGMLog(@"加载到 %@ (%@) | 角色素材=%lu 张 | 列数=%ld 格子上限=%.0fpt 挂件=%.0fpt | 槽位 x=%.4f y=%.4f w=%.4f h=%.4f | 配置=%@",
                NSBundle.mainBundle.bundlePath.lastPathComponent,
                bundleID,
                (unsigned long)YGMAssetCount(),
@@ -29,6 +29,6 @@ __attribute__((constructor)) static void YGMBootstrap(void) {
                (double)kYGMSlotX, (double)kYGMSlotY, (double)kYGMSlotW, (double)kYGMSlotH,
                YGMConfigFilePath());
 
-        [[YGMOverlayController shared] install];
+        [[YGMManager shared] install];
     }
 }
