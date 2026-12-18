@@ -69,7 +69,8 @@ cp "$ROOT/docs/使用说明.txt" "$OUT/使用说明.txt"
 # ---------------------------------------------------------------------------
 # 2. YSYGridMenu（有兽焉网格模块，内嵌角色素材）
 # ---------------------------------------------------------------------------
-GNAME="YSYGridMenu"
+GVERSION="0.0.3"
+GNAME="YSYGridMenu_${GVERSION}"
 GSRC_FILES=()
 while IFS= read -r -d '' file; do
   GSRC_FILES+=("$file")
@@ -88,7 +89,7 @@ xcrun --sdk iphoneos clang "${ARCH_FLAGS[@]}" \
   -isysroot "$SDK_PATH" \
   -miphoneos-version-min="$MIN_IOS" \
   -install_name "@rpath/$GNAME.dylib" \
-  -current_version 1.0.0 \
+  -current_version "$GVERSION" \
   -compatibility_version 1.0.0 \
   -framework Foundation \
   -framework UIKit \

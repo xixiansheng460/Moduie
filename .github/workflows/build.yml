@@ -26,10 +26,12 @@ jobs:
       - name: Verify Mach-O
         run: |
           lipo -info out/YSYIconCard.dylib
-          lipo -info out/YSYGridMenu.dylib
-          otool -L out/YSYGridMenu.dylib | head -20
-          otool -l out/YSYGridMenu.dylib | grep -A3 __ysy_assets || true
-          du -h out/YSYIconCard.dylib out/YSYGridMenu.dylib
+          for f in out/YSYGridMenu_*.dylib; do
+            lipo -info "$f"
+            otool -L "$f" | head -20
+            otool -l "$f" | grep -A3 __ysy_assets || true
+          done
+          du -h out/YSYIconCard.dylib out/YSYGridMenu_*.dylib
           cat out/SHA256SUMS.txt
 
       - name: Upload YSYIconCard
@@ -48,8 +50,8 @@ jobs:
         with:
           name: YSYGridMenu
           path: |
-            out/YSYGridMenu.dylib
-            out/YSYGridMenu.zip
+            out/YSYGridMenu_*.dylib
+            out/YSYGridMenu_*.zip
             out/使用说明-网格模块.txt
             out/SHA256SUMS.txt
           if-no-files-found: error

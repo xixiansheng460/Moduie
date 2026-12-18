@@ -19,7 +19,8 @@ __attribute__((constructor)) static void YGMBootstrap(void) {
             return;
         }
 
-        YGMLog(@"加载到 %@ (%@) | 角色素材=%lu 张 | 列数=%ld 格子上限=%.0fpt 挂件=%.0fpt | 槽位 x=%.4f y=%.4f w=%.4f h=%.4f | 配置=%@",
+        YGMLog(@"YSYGridMenu %@ 加载到 %@ (%@) | 角色素材=%lu 张 | 列数=%ld 格子上限=%.0fpt 挂件=%.0fpt | 槽位 x=%.4f y=%.4f w=%.4f h=%.4f | 配置=%@",
+               YGM_VERSION,
                NSBundle.mainBundle.bundlePath.lastPathComponent,
                bundleID,
                (unsigned long)YGMAssetCount(),

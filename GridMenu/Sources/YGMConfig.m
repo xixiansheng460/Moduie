@@ -4,7 +4,7 @@ static NSString *const kYGMConfTemplate =
 @"# YSYGridMenu 配置文件（有兽焉主题宫格 + 小挂件）\n"
 @"# 修改后重启 LiveContainer 生效。\n"
 @"# enabled   1 开启 / 0 关闭\n"
-@"# columns   网格列数（2 ~ 5）\n"
+@"# columns   网格列数（2 ~ 5；可在宫格「设置」里切换每排 3/4 个，会覆盖此项）\n"
 @"# tileSize  格子上限边长（pt，72 ~ 150；实际按屏宽自动铺满）\n"
 @"# showName  1 显示 App 名称 / 0 隐藏\n"
 @"# dim       小挂件菜单展开时背景遮罩深浅（0 ~ 0.8）\n"
@@ -93,7 +93,16 @@ BOOL YGMConfigForce(void) {
     return YGMConfBool(@"force", NO);
 }
 
+static NSString *const kYGMColumnsDefaultsKey = @"YSYGridMenu.columns";
+
 NSInteger YGMConfigColumns(void) {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    if ([ud objectForKey:kYGMColumnsDefaultsKey] != nil) {
+        NSInteger override = [ud integerForKey:kYGMColumnsDefaultsKey];
+        if (override >= 2 && override <= 5) {
+            return override;
+        }
+    }
     NSString *value = YGMConfValue(@"columns");
     if (!value) {
         return 3;
@@ -103,6 +112,14 @@ NSInteger YGMConfigColumns(void) {
         return 3;
     }
     return parsed;
+}
+
+BOOL YGMConfigSetColumns(NSInteger columns) {
+    if (columns < 2 || columns > 5) {
+        return NO;
+    }
+    [[NSUserDefaults standardUserDefaults] setInteger:columns forKey:kYGMColumnsDefaultsKey];
+    return YES;
 }
 
 CGFloat YGMConfigTileSize(void) {
