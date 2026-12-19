@@ -120,7 +120,7 @@ static const NSInteger kYGMHostMaxDepth = 12;
         UISearchBar *bar = (UISearchBar *)view;
         UITextField *tf = nil;
         for (UIView *sub in bar.subviews) {
-            UITextField *found = [self findNativeSearchInView:sub textField:&tf depth:0];
+            UIView *found = [self findNativeSearchInView:sub textField:&tf depth:0];
             if (found) {
                 break;
             }

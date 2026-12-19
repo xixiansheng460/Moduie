@@ -400,7 +400,7 @@ static const CGFloat kYGMWidgetShadowMargin = 8.0;
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
         _ballSize = YGMConfigBallSize();
         // iPad 上默认放大到 68pt 更好点按（用户配置更大时以配置为准）
-        if (UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad) {
+        if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad) {
             _ballSize = MAX(_ballSize, 68.0);
         }
         _ballSize = MIN(MAX(_ballSize, 40.0), 120.0);

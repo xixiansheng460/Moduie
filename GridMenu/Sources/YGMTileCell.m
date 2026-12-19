@@ -43,12 +43,16 @@
 }
 
 - (void)attachContextMenuDelegate:(id<UIContextMenuInteractionDelegate>)delegate {
-    if (!self.menuInteraction) {
-        self.menuInteraction = [[UIContextMenuInteraction alloc] initWithDelegate:delegate];
-        [self.contentView addInteraction:self.menuInteraction];
-    } else {
-        self.menuInteraction.delegate = delegate;
+    // UIContextMenuInteraction.delegate 是只读属性，复用单元格时直接重建交互
+    if (self.menuInteraction) {
+        if (self.menuInteraction.delegate == delegate) {
+            return;
+        }
+        [self.contentView removeInteraction:self.menuInteraction];
+        self.menuInteraction = nil;
     }
+    self.menuInteraction = [[UIContextMenuInteraction alloc] initWithDelegate:delegate];
+    [self.contentView addInteraction:self.menuInteraction];
 }
 
 - (void)configureWithApp:(YGMAppItem *)app characterIndex:(NSUInteger)charIndex showName:(BOOL)showName {
