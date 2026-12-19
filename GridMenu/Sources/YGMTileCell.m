@@ -6,6 +6,8 @@
 @property (nonatomic, strong) UIImageView *artView;
 @property (nonatomic, strong) UIImageView *iconView;
 @property (nonatomic, strong) UILabel *nameLabel;
+@property (nonatomic, strong, readwrite) YGMAppItem *appItem;
+@property (nonatomic, strong) UIContextMenuInteraction *menuInteraction;
 @end
 
 @implementation YGMTileCell
@@ -40,7 +42,17 @@
     return self;
 }
 
+- (void)attachContextMenuDelegate:(id<UIContextMenuInteractionDelegate>)delegate {
+    if (!self.menuInteraction) {
+        self.menuInteraction = [[UIContextMenuInteraction alloc] initWithDelegate:delegate];
+        [self.contentView addInteraction:self.menuInteraction];
+    } else {
+        self.menuInteraction.delegate = delegate;
+    }
+}
+
 - (void)configureWithApp:(YGMAppItem *)app characterIndex:(NSUInteger)charIndex showName:(BOOL)showName {
+    self.appItem = app;
     self.artView.image = YGMAssetImage(charIndex);
     self.iconView.image = app.icon;
     self.nameLabel.text = app.name;
@@ -73,9 +85,9 @@
 
 - (void)setHighlighted:(BOOL)highlighted {
     [super setHighlighted:highlighted];
+    // 交给系统长按抬升预览，这里只做轻微变淡，避免和系统动画叠加缩放
     [UIView animateWithDuration:0.12 animations:^{
-        self.transform = highlighted ? CGAffineTransformMakeScale(0.94, 0.94) : CGAffineTransformIdentity;
-        self.alpha = highlighted ? 0.85 : 1.0;
+        self.alpha = highlighted ? 0.88 : 1.0;
     }];
 }
 

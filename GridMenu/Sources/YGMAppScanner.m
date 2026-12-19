@@ -10,6 +10,10 @@
 - (NSString *)relativeBundlePath;
 - (BOOL)isHidden;
 - (BOOL)isLocked;
+- (BOOL)isShared;
+- (NSInteger)multitaskSpecified;
+- (NSArray<NSDictionary *> *)containerInfo;
+- (UIImage *)generateLiveContainerWrappedIconWithStyle:(NSInteger)style;
 - (UIImage *)iconIsDarkIcon:(BOOL)isDarkIcon;
 - (NSUInteger)defaultClassicMode;
 - (void)patchExecAndSignIfNeedWithCompletionHandler:(void (^)(bool success, NSString *errorInfo))completion
@@ -135,6 +139,9 @@ static UIImage *YGMFindIconFileInBundle(NSString *bundlePath) {
             NSUInteger classicMode = 0;
             UIImage *icon = nil;
             BOOL hidden = NO;
+            BOOL isShared = NO;
+            NSInteger multitaskSpecified = 0;
+            NSArray<NSDictionary *> *rawContainers = nil;
 
             LCAppInfo *info = nil;
             if (appInfoClass) {
@@ -165,6 +172,15 @@ static UIImage *YGMFindIconFileInBundle(NSString *bundlePath) {
                 if ([info respondsToSelector:@selector(iconIsDarkIcon:)]) {
                     icon = [info iconIsDarkIcon:NO];
                 }
+                if ([info respondsToSelector:@selector(isShared)]) {
+                    isShared = [info isShared];
+                }
+                if ([info respondsToSelector:@selector(multitaskSpecified)]) {
+                    multitaskSpecified = (NSInteger)[info multitaskSpecified];
+                }
+                if ([info respondsToSelector:@selector(containerInfo)]) {
+                    rawContainers = [info containerInfo];
+                }
             }
 
             if (hidden) {
@@ -187,6 +203,40 @@ static UIImage *YGMFindIconFileInBundle(NSString *bundlePath) {
             item.dataUUID = dataUUID;
             item.icon = icon;
             item.classicMode = classicMode;
+            item.isShared = isShared;
+            item.multitaskSpecified = multitaskSpecified;
+
+            NSMutableArray<NSDictionary *> *containers = [NSMutableArray array];
+            if ([rawContainers isKindOfClass:[NSArray class]]) {
+                for (NSDictionary *c in rawContainers) {
+                    if ([c isKindOfClass:[NSDictionary class]] && [c[@"folderName"] isKindOfClass:[NSString class]]) {
+                        [containers addObject:c];
+                    }
+                }
+            }
+            if (containers.count == 0 && dataUUID.length > 0) {
+                [containers addObject:@{@"folderName": dataUUID, @"name": dataUUID}];
+            }
+            item.containers = containers;
+            NSString *selected = nil;
+            if (dataUUID.length > 0) {
+                for (NSDictionary *c in containers) {
+                    if ([c[@"folderName"] isEqualToString:dataUUID]) {
+                        selected = dataUUID;
+                        break;
+                    }
+                }
+            }
+            if (!selected && containers.count > 0) {
+                NSString *first = containers.firstObject[@"folderName"];
+                if ([first isKindOfClass:[NSString class]]) {
+                    selected = first;
+                }
+            }
+            if (!selected) {
+                selected = dataUUID;
+            }
+            item.selectedContainer = selected;
             [result addObject:item];
         }
     }
@@ -201,9 +251,9 @@ static UIImage *YGMFindIconFileInBundle(NSString *bundlePath) {
 
 /// 走 LiveContainer 原生 deep link：LCAppListView 收到后调用 LCAppModel.runApp，
 /// 这样多任务模式、微珠（LCFloatingMenu）后台管理、共享实例转发、签名、锁定验证都会按 LC 原生逻辑执行。
-+ (BOOL)openNativeLaunchURLForApp:(YGMAppItem *)app {
-    if (app.relativePath.length == 0) {
-        return NO;
++ (NSURL *)launchURLForApp:(YGMAppItem *)app {
+    if (!app || app.relativePath.length == 0) {
+        return nil;
     }
     NSString *scheme = @"livecontainer";
     Class utils = NSClassFromString(@"LCUtils");
@@ -216,11 +266,16 @@ static UIImage *YGMFindIconFileInBundle(NSString *bundlePath) {
     NSURLComponents *components = [NSURLComponents componentsWithString:[NSString stringWithFormat:@"%@://livecontainer-launch", scheme]];
     NSMutableArray<NSURLQueryItem *> *items = [NSMutableArray array];
     [items addObject:[NSURLQueryItem queryItemWithName:@"bundle-name" value:app.relativePath]];
-    if (app.dataUUID.length > 0) {
-        [items addObject:[NSURLQueryItem queryItemWithName:@"container-folder-name" value:app.dataUUID]];
+    NSString *container = app.selectedContainer.length ? app.selectedContainer : app.dataUUID;
+    if (container.length > 0) {
+        [items addObject:[NSURLQueryItem queryItemWithName:@"container-folder-name" value:container]];
     }
     components.queryItems = items;
-    NSURL *url = components.URL;
+    return components.URL;
+}
+
++ (BOOL)openNativeLaunchURLForApp:(YGMAppItem *)app {
+    NSURL *url = [self launchURLForApp:app];
     if (!url) {
         return NO;
     }
@@ -236,9 +291,8 @@ static UIImage *YGMFindIconFileInBundle(NSString *bundlePath) {
     return YES;
 }
 
-/// 旧通道（兜底）：直接设置 selected/selectedContainer 后调用 LCSharedUtils。
-/// 注意：这条路径不会走 LCAppModel.runApp，会跳过 LC 多任务模式与微珠的后台窗口管理。
-+ (void)directLaunchApp:(YGMAppItem *)app completion:(void (^)(BOOL success, NSString *message))completion {
+/// 直启通道：显式指定普通/多任务，设置 selected/selectedContainer 后调用 LC 原生启动方法
++ (void)directLaunchApp:(YGMAppItem *)app multitask:(BOOL)multitask completion:(void (^)(BOOL success, NSString *message))completion {
     void (^finish)(BOOL, NSString *) = ^(BOOL ok, NSString *msg) {
         if (completion) {
             completion(ok, msg);
@@ -249,13 +303,42 @@ static UIImage *YGMFindIconFileInBundle(NSString *bundlePath) {
         if (app.relativePath.length) {
             [ud setObject:app.relativePath forKey:@"selected"];
         }
-        if (app.dataUUID.length) {
-            [ud setObject:app.dataUUID forKey:@"selectedContainer"];
+        NSString *container = app.selectedContainer.length ? app.selectedContainer : app.dataUUID;
+        if (container.length) {
+            [ud setObject:container forKey:@"selectedContainer"];
+        } else {
+            [ud removeObjectForKey:@"selectedContainer"];
         }
         [ud synchronize];
 
         void (^doLaunch)(void) = ^{
             dispatch_async(dispatch_get_main_queue(), ^{
+                if (multitask) {
+                    if (@available(iOS 16.0, *)) {
+                        id utils = NSClassFromString(@"LCUtils");
+                        SEL sel = NSSelectorFromString(@"launchMultitaskGuestApp:completionHandler:");
+                        if (!utils || ![utils respondsToSelector:sel]) {
+                            YGMLog(@"多任务启动失败：LCUtils 不支持 launchMultitaskGuestApp:completionHandler:");
+                            finish(NO, @"当前 LiveContainer 版本不支持多任务启动");
+                            return;
+                        }
+                        void (^handler)(NSNumber *, NSError *) = ^(NSNumber *pid, NSError *error) {
+                            dispatch_async(dispatch_get_main_queue(), ^{
+                                if (error) {
+                                    YGMLog(@"多任务启动失败 %@：%@", app.name, error.localizedDescription ?: @"未知错误");
+                                    finish(NO, error.localizedDescription ?: @"多任务启动失败");
+                                } else {
+                                    YGMLog(@"多任务直启 %@(%@) -> 已发出 (pid=%@)", app.name, app.bundleID, pid ?: @"?");
+                                    finish(YES, nil);
+                                }
+                            });
+                        };
+                        ((void (*)(id, SEL, id, id))objc_msgSend)((id)utils, sel, app.name ?: @"App", handler);
+                        return;
+                    }
+                    finish(NO, @"当前系统版本不支持多任务启动");
+                    return;
+                }
                 id shared = NSClassFromString(@"LCSharedUtils");
                 SEL sel = NSSelectorFromString(@"launchToGuestAppWithClassicMode:");
                 if (!shared || ![shared respondsToSelector:sel]) {
@@ -299,7 +382,28 @@ static UIImage *YGMFindIconFileInBundle(NSString *bundlePath) {
     });
 }
 
++ (void)directLaunchApp:(YGMAppItem *)app completion:(void (^)(BOOL success, NSString *message))completion {
+    [self directLaunchApp:app multitask:NO completion:completion];
+}
+
++ (UIImage *)wrappedIconForApp:(YGMAppItem *)app style:(NSInteger)style {
+    Class appInfoClass = NSClassFromString(@"LCAppInfo");
+    if (!appInfoClass) {
+        return nil;
+    }
+    LCAppInfo *info = [[appInfoClass alloc] initWithBundlePath:app.bundlePath];
+    SEL sel = NSSelectorFromString(@"generateLiveContainerWrappedIconWithStyle:");
+    if (!info || ![info respondsToSelector:sel]) {
+        return nil;
+    }
+    return ((UIImage *(*)(id, SEL, NSInteger))objc_msgSend)(info, sel, style);
+}
+
 + (void)launchApp:(YGMAppItem *)app completion:(void (^)(BOOL success, NSString *message))completion {
+    [self launchApp:app multitaskOverride:nil completion:completion];
+}
+
++ (void)launchApp:(YGMAppItem *)app multitaskOverride:(NSNumber *)multitask completion:(void (^)(BOOL success, NSString *message))completion {
     if (!app) {
         if (completion) completion(NO, @"无效的 App");
         return;
@@ -313,8 +417,15 @@ static UIImage *YGMFindIconFileInBundle(NSString *bundlePath) {
 
     if (!NSThread.isMainThread) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            [self launchApp:app completion:completion];
+            [self launchApp:app multitaskOverride:multitask completion:completion];
         });
+        return;
+    }
+
+    // 显式指定普通/多任务时走直启通道，强制覆盖模式
+    if (multitask != nil) {
+        YGMLog(@"通过直启通道启动 %@（%@）", app.name, multitask.boolValue ? @"强制多任务" : @"强制普通");
+        [self directLaunchApp:app multitask:multitask.boolValue completion:completion];
         return;
     }
 

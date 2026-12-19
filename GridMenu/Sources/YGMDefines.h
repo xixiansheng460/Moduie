@@ -6,7 +6,7 @@
 #import <objc/message.h>
 
 #define YGM_LOG_PREFIX @"[YSYGridMenu]"
-#define YGM_VERSION @"0.0.4"
+#define YGM_VERSION @"0.0.5"
 
 #define YGM_MIN_IOS 15.0
 

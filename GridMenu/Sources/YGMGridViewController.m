@@ -23,7 +23,7 @@
 }
 @end
 
-@interface YGMGridViewController () <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout>
+@interface YGMGridViewController () <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIContextMenuInteractionDelegate>
 @property (nonatomic, strong) UIView *topMaskView;
 @property (nonatomic, strong) UIView *backdropView;
 @property (nonatomic, strong) UILabel *titleLabel;
@@ -345,6 +345,312 @@
     self.emptyLabel.hidden = YES;
 }
 
+#pragma mark - 长按上下文菜单（复刻 LC 原生菜单）
+
+- (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+                        configurationForMenuAtLocation:(CGPoint)location {
+    UIView *v = interaction.view;
+    YGMTileCell *cell = nil;
+    NSInteger guard = 0;
+    while (v && guard++ < 6) {
+        if ([v isKindOfClass:[YGMTileCell class]]) {
+            cell = (YGMTileCell *)v;
+            break;
+        }
+        v = v.superview;
+    }
+    YGMAppItem *app = cell.appItem;
+    if (!app) {
+        return nil;
+    }
+    __weak typeof(self) weakSelf = self;
+    return [UIContextMenuConfiguration configurationWithIdentifier:nil
+                                                    previewProvider:nil
+                                                     actionProvider:^UIMenu * _Nullable(NSArray<UIMenuElement *> * _Nonnull suggestedActions) {
+        return [weakSelf buildMenuForApp:app];
+    }];
+}
+
+- (BOOL)shouldLaunchInMultitaskForApp:(YGMAppItem *)app {
+    if (@available(iOS 16.0, *)) {
+        if (app.multitaskSpecified == 2) {
+            return YES;
+        }
+        if (app.multitaskSpecified == 0 && [[NSUserDefaults standardUserDefaults] boolForKey:@"LCLaunchInMultitaskMode"]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+- (UIMenu *)buildMenuForApp:(YGMAppItem *)app {
+    __weak typeof(self) weakSelf = self;
+    NSMutableArray<UIMenuElement *> *top = [NSMutableArray array];
+
+    // 1) 多容器选择（Containers）
+    NSArray<NSDictionary *> *containers = app.containers ?: @[];
+    NSString *selected = app.selectedContainer.length ? app.selectedContainer : app.dataUUID;
+    if (containers.count > 1) {
+        NSMutableArray<UIMenuElement *> *containerActions = [NSMutableArray array];
+        for (NSDictionary *c in containers) {
+            NSString *folderName = c[@"folderName"];
+            if (![folderName isKindOfClass:[NSString class]] || folderName.length == 0) {
+                continue;
+            }
+            NSString *cname = [c[@"name"] isKindOfClass:[NSString class]] && [c[@"name"] length] ? c[@"name"] : folderName;
+            UIAction *a = [UIAction actionWithTitle:cname image:nil identifier:nil handler:^(__kindof UIAction *action) {
+                app.selectedContainer = folderName;
+                YGMLog(@"切换容器：%@ -> %@", app.name, folderName);
+            }];
+            if ([folderName isEqualToString:selected]) {
+                a.state = UIMenuElementStateOn;
+            }
+            [containerActions addObject:a];
+        }
+        if (containerActions.count > 0) {
+            [top addObject:[UIMenu menuWithTitle:@"Containers"
+                                           image:nil
+                                      identifier:nil
+                                         options:UIMenuOptionsDisplayInline
+                                        children:containerActions]];
+        }
+    }
+
+    // 2) 主菜单区（标题 = relativeBundlePath）
+    NSMutableArray<UIMenuElement *> *section = [NSMutableArray array];
+
+    // 打开数据文件夹
+    if (!app.isShared && selected.length > 0) {
+        [section addObject:[UIAction actionWithTitle:@"打开数据文件夹"
+                                               image:[UIImage systemImageNamed:@"folder"]
+                                          identifier:nil
+                                             handler:^(__kindof UIAction *action) {
+            [weakSelf openDataFolderForApp:app folder:selected];
+        }]];
+    }
+
+    // 启动 / 多任务（与 LC 原版相反模式切换）
+    BOOL shouldLaunchMultitask = [self shouldLaunchInMultitaskForApp:app];
+    NSString *launchTitle = shouldLaunchMultitask ? @"启动" : @"多任务";
+    UIImage *launchIcon = [UIImage systemImageNamed:(shouldLaunchMultitask ? @"play.fill" : @"macwindow.badge.plus")];
+    [section addObject:[UIAction actionWithTitle:launchTitle
+                                           image:launchIcon
+                                      identifier:nil
+                                         handler:^(__kindof UIAction *action) {
+        YGMLog(@"长按菜单：%@ (%@)", launchTitle, app.name);
+        [weakSelf launchApp:app multitaskOverride:@(!shouldLaunchMultitask)];
+    }]];
+
+    // 添加到主屏幕子菜单
+    UIAction *copyAction = [UIAction actionWithTitle:@"复制启动链接"
+                                               image:[UIImage systemImageNamed:@"link"]
+                                          identifier:nil
+                                             handler:^(__kindof UIAction *action) {
+        NSURL *url = [YGMAppScanner launchURLForApp:app];
+        if (url) {
+            [UIPasteboard generalPasteboard].string = url.absoluteString;
+            YGMLog(@"已复制启动链接：%@", url.absoluteString);
+            [weakSelf showToastMessage:@"已复制启动链接"];
+        }
+    }];
+    UIAction *saveIconAction = [UIAction actionWithTitle:@"保存应用图标"
+                                                   image:[UIImage systemImageNamed:@"square.and.arrow.down"]
+                                              identifier:nil
+                                                 handler:^(__kindof UIAction *action) {
+        [weakSelf saveIconForApp:app];
+    }];
+    UIAction *appClipAction = [UIAction actionWithTitle:@"创建 App Clip"
+                                                  image:[UIImage systemImageNamed:@"appclip"]
+                                             identifier:nil
+                                                handler:^(__kindof UIAction *action) {
+        [weakSelf showAlertWithTitle:@"创建 App Clip"
+                             message:@"当前版本先验证长按菜单弹出；App Clip 描述文件安装流程将在后续版本接入。"];
+    }];
+    UIMenu *addToHome = [UIMenu menuWithTitle:@"添加到主屏幕"
+                                        image:[UIImage systemImageNamed:@"plus.app"]
+                                   identifier:nil
+                                      options:0
+                                     children:@[copyAction, saveIconAction, appClipAction]];
+    [section addObject:addToHome];
+
+    // 设置（LC 原生设置页为 SwiftUI 内部页面，先提供切回原版 layout 的入口）
+    [section addObject:[UIAction actionWithTitle:@"设置"
+                                           image:[UIImage systemImageNamed:@"gear"]
+                                      identifier:nil
+                                         handler:^(__kindof UIAction *action) {
+        YGMLog(@"长按菜单：设置 %@", app.name);
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"应用设置"
+                                                                       message:@"LC 原生应用设置页是内部页面，先切回原版布局后长按该应用即可进入设置。"
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"切回原版布局" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            [[YGMManager shared] setNativeMode:YES];
+        }]];
+        [weakSelf presentViewController:alert animated:YES completion:nil];
+    }]];
+
+    // 卸载
+    if (!app.isShared) {
+        UIAction *uninstall = [UIAction actionWithTitle:@"卸载"
+                                                  image:[UIImage systemImageNamed:@"trash"]
+                                             identifier:nil
+                                                handler:^(__kindof UIAction *action) {
+            [weakSelf confirmUninstallForApp:app];
+        }];
+        uninstall.attributes = UIMenuElementAttributesDestructive;
+        [section addObject:uninstall];
+    }
+
+    [top addObject:[UIMenu menuWithTitle:app.relativePath ?: @""
+                                   image:nil
+                              identifier:nil
+                                 options:UIMenuOptionsDisplayInline
+                                children:section]];
+    return [UIMenu menuWithTitle:@"" children:top];
+}
+
+- (void)openDataFolderForApp:(YGMAppItem *)app folder:(NSString *)folder {
+    NSString *docs = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
+    NSString *dataPath = [[docs stringByAppendingPathComponent:@"Data"] stringByAppendingPathComponent:@"Application"];
+    NSString *folderPath = [dataPath stringByAppendingPathComponent:folder];
+    NSString *urlString = [NSString stringWithFormat:@"shareddocuments://%@", folderPath];
+    NSURL *url = [NSURL URLWithString:urlString];
+    YGMLog(@"打开数据文件夹：%@ -> %@", app.name, urlString);
+    if (!url) {
+        [self showAlertWithTitle:@"打开失败" message:@"数据文件夹路径无效"];
+        return;
+    }
+    [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:^(BOOL success) {
+        if (!success) {
+            YGMLog(@"打开数据文件夹失败：%@", urlString);
+        }
+    }];
+}
+
+- (void)launchApp:(YGMAppItem *)app multitaskOverride:(NSNumber *)multitask {
+    __weak typeof(self) weakSelf = self;
+    [YGMAppScanner launchApp:app multitaskOverride:multitask completion:^(BOOL success, NSString *message) {
+        if (!success) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [weakSelf showAlertWithTitle:@"启动失败" message:message ?: @"未知错误"];
+            });
+        }
+    }];
+}
+
+- (void)saveIconForApp:(YGMAppItem *)app {
+    UIImage *image = [YGMAppScanner wrappedIconForApp:app style:0];
+    if (!image) {
+        [self showAlertWithTitle:@"保存失败" message:@"无法生成该应用图标"];
+        return;
+    }
+    NSData *data = UIImagePNGRepresentation(image);
+    if (!data) {
+        [self showAlertWithTitle:@"保存失败" message:@"图标编码失败"];
+        return;
+    }
+    NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSUUID UUID].UUIDString];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSString *safeName = [app.name stringByReplacingOccurrencesOfString:@"/" withString:@"_"] ?: @"App";
+    NSString *path = [dir stringByAppendingPathComponent:[safeName stringByAppendingString:@" Icon.png"]];
+    NSError *err = nil;
+    if (![data writeToFile:path options:NSDataWritingAtomic error:&err]) {
+        [self showAlertWithTitle:@"保存失败" message:err.localizedDescription ?: @"写入临时文件失败"];
+        return;
+    }
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[[NSURL fileURLWithPath:path]] asCopy:YES];
+    [self presentViewController:picker animated:YES completion:nil];
+    YGMLog(@"保存应用图标：%@ -> %@", app.name, path);
+}
+
+- (void)confirmUninstallForApp:(YGMAppItem *)app {
+    __weak typeof(self) weakSelf = self;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"确认卸载"
+                                                                   message:[NSString stringWithFormat:@"确定要卸载「%@」吗？", app.name]
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"卸载" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSelf confirmDeleteDataForApp:app];
+        });
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)confirmDeleteDataForApp:(YGMAppItem *)app {
+    NSArray<NSDictionary *> *containers = app.containers ?: @[];
+    if (containers.count == 0) {
+        [self performUninstallForApp:app removeData:NO];
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"删除应用数据？"
+                                                                   message:[NSString stringWithFormat:@"是否同时删除「%@」的数据文件夹？", app.name]
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"保留数据" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSelf performUninstallForApp:app removeData:NO];
+        });
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"删除数据" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSelf performUninstallForApp:app removeData:YES];
+        });
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)performUninstallForApp:(YGMAppItem *)app removeData:(BOOL)removeData {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSError *err = nil;
+    BOOL ok = [fm removeItemAtPath:app.bundlePath error:&err];
+    if (!ok && err) {
+        YGMLog(@"卸载失败 %@：%@", app.name, err.localizedDescription);
+        [self showAlertWithTitle:@"卸载失败" message:err.localizedDescription ?: @"无法删除应用"];
+        return;
+    }
+    if (removeData) {
+        NSMutableSet<NSString *> *folders = [NSMutableSet set];
+        if (app.dataUUID.length) [folders addObject:app.dataUUID];
+        for (NSDictionary *c in app.containers) {
+            NSString *fn = c[@"folderName"];
+            if ([fn isKindOfClass:[NSString class]] && fn.length) [folders addObject:fn];
+        }
+        NSString *docs = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
+        NSString *mainData = [[docs stringByAppendingPathComponent:@"Data"] stringByAppendingPathComponent:@"Application"];
+        NSMutableArray<NSString *> *dataRoots = [NSMutableArray arrayWithObject:mainData];
+        id shared = NSClassFromString(@"LCSharedUtils");
+        if (shared && [shared respondsToSelector:@selector(appGroupPath)]) {
+            NSURL *groupURL = ((NSURL *(*)(id, SEL))objc_msgSend)((id)shared, @selector(appGroupPath));
+            if (groupURL.path.length) {
+                NSString *groupData = [[[groupURL.path stringByAppendingPathComponent:@"LiveContainer"] stringByAppendingPathComponent:@"Data"] stringByAppendingPathComponent:@"Application"];
+                if (![dataRoots containsObject:groupData]) [dataRoots addObject:groupData];
+            }
+        }
+        for (NSString *root in dataRoots) {
+            for (NSString *folder in folders) {
+                NSString *path = [root stringByAppendingPathComponent:folder];
+                if ([fm fileExistsAtPath:path]) {
+                    [fm removeItemAtPath:path error:NULL];
+                }
+            }
+        }
+    }
+    YGMLog(@"已卸载 %@（同时删除数据=%d）", app.name, removeData);
+    [self reloadApps];
+}
+
+- (void)showAlertWithTitle:(NSString *)title message:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    UIViewController *top = YGMNewTopViewController() ?: self;
+    [top presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)showToastMessage:(NSString *)message {
+    YGMLog(@"提示：%@", message);
+}
+
 #pragma mark - 数据加载
 
 - (void)reloadApps {
@@ -381,6 +687,7 @@
     YGMAppItem *app = self.filteredApps[indexPath.item];
     NSUInteger assetCount = MAX((NSUInteger)1, YGMAssetCount());
     [cell configureWithApp:app characterIndex:(NSUInteger)indexPath.item % assetCount showName:YGMConfigShowName()];
+    [cell attachContextMenuDelegate:self];
     return cell;
 }
 
