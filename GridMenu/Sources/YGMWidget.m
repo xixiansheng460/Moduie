@@ -11,6 +11,16 @@ static const CGFloat kYGMWidgetShadowMargin = 8.0;
 
 @class YGMWidget;
 
+/// 根视图：收起状态下只让挂件本体的子视图响应触摸，其余透明区域放行，避免小窗口阻挡下面按钮
+@interface YGMWidgetRootView : UIView
+@end
+@implementation YGMWidgetRootView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    return (hit == self) ? nil : hit;
+}
+@end
+
 @interface YGMWidgetRootViewController : UIViewController
 @property (nonatomic, weak) YGMWidget *widget;
 @property (nonatomic, assign) BOOL menuOpen;
@@ -32,8 +42,9 @@ static const CGFloat kYGMWidgetShadowMargin = 8.0;
 @implementation YGMWidgetRootViewController
 
 - (void)loadView {
-    UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 80, 80)];
+    YGMWidgetRootView *v = [[YGMWidgetRootView alloc] initWithFrame:CGRectMake(0, 0, 80, 80)];
     v.backgroundColor = [UIColor clearColor];
+    v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.view = v;
 }
 
@@ -123,11 +134,20 @@ static const CGFloat kYGMWidgetShadowMargin = 8.0;
     [super viewDidLayoutSubviews];
     CGRect bounds = self.view.bounds;
     if (!self.menuOpen) {
-        self.widgetHost.frame = CGRectInset(bounds, kYGMWidgetShadowMargin, kYGMWidgetShadowMargin);
-        self.widgetButton.frame = self.widgetHost.bounds;
-        CGFloat side = self.widgetHost.bounds.size.width;
-        self.widgetButton.layer.cornerRadius = side / 2.0;
-        self.widgetHost.layer.shadowPath = [UIBezierPath bezierPathWithOvalInRect:self.widgetHost.bounds].CGPath;
+        // 尺寸自保：不管窗口/根视图被系统撑到多大，收起时都只画一个 ballSize + 阴影边的圆球，并居中
+        CGFloat desired = self.widget.ballSize + kYGMWidgetShadowMargin * 2.0;
+        CGFloat maxSide = MIN(bounds.size.width, bounds.size.height);
+        if (maxSide > 0.0) {
+            desired = MIN(desired, maxSide);
+        }
+        CGFloat ox = floor((bounds.size.width - desired) / 2.0);
+        CGFloat oy = floor((bounds.size.height - desired) / 2.0);
+        // widgetHost 含阴影边，实际圆球在其中再内缩一个阴影边
+        self.widgetHost.frame = CGRectMake(ox, oy, desired, desired);
+        CGFloat inner = MAX(1.0, desired - kYGMWidgetShadowMargin * 2.0);
+        self.widgetButton.frame = CGRectMake(kYGMWidgetShadowMargin, kYGMWidgetShadowMargin, inner, inner);
+        self.widgetButton.layer.cornerRadius = inner / 2.0;
+        self.widgetHost.layer.shadowPath = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.widgetHost.bounds, kYGMWidgetShadowMargin, kYGMWidgetShadowMargin)].CGPath;
     } else {
         self.dimView.frame = bounds;
         [self layoutMenuInBounds:bounds];
@@ -185,7 +205,8 @@ static const CGFloat kYGMWidgetShadowMargin = 8.0;
 
     CGRect sb = scene.coordinateSpace.bounds;
     w.frame = sb;
-    self.view.frame = sb;
+    self.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.view.frame = w.bounds;
     [self.view setNeedsLayout];
     [self.view layoutIfNeeded];
 
@@ -378,6 +399,11 @@ static const CGFloat kYGMWidgetShadowMargin = 8.0;
     if (self) {
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
         _ballSize = YGMConfigBallSize();
+        // iPad 上默认放大到 68pt 更好点按（用户配置更大时以配置为准）
+        if (UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad) {
+            _ballSize = MAX(_ballSize, 68.0);
+        }
+        _ballSize = MIN(MAX(_ballSize, 40.0), 120.0);
         _normX = [ud objectForKey:YGMWidgetXKey] ? [ud doubleForKey:YGMWidgetXKey] : 0.92;
         _normY = [ud objectForKey:YGMWidgetYKey] ? [ud doubleForKey:YGMWidgetYKey] : 0.58;
         _normX = MIN(MAX(_normX, 0.0), 1.0);
@@ -433,7 +459,16 @@ static const CGFloat kYGMWidgetShadowMargin = 8.0;
     if (!self.window || !self.scene) {
         return;
     }
-    self.window.frame = [self collapsedFrame];
+    CGRect f = [self collapsedFrame];
+    self.window.frame = f;
+    // iPad 上窗口/根视图收起时必须三层一起缩回，否则会出现全屏巨型挂件
+    UIView *rootView = self.root.view;
+    if (rootView) {
+        rootView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        rootView.frame = self.window.bounds;
+        [rootView setNeedsLayout];
+        [rootView layoutIfNeeded];
+    }
 }
 
 - (void)installInScene:(UIWindowScene *)scene {
@@ -462,7 +497,9 @@ static const CGFloat kYGMWidgetShadowMargin = 8.0;
     w.rootViewController = root;
     self.window = w;
     self.lastSceneSize = scene.coordinateSpace.bounds.size;
+    root.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     w.frame = [self collapsedFrame];
+    root.view.frame = w.bounds;
     w.hidden = !self.visible;
 
     YGMLog(@"小挂件窗口已创建（%.0fx%.0f，位置 %.2f,%.2f）", w.bounds.size.width, w.bounds.size.height, self.normX, self.normY);
@@ -495,10 +532,12 @@ static const CGFloat kYGMWidgetShadowMargin = 8.0;
         self.lastSceneSize = sb.size;
         if (self.root.menuOpen) {
             self.window.frame = sb;
+            self.root.view.frame = self.window.bounds;
         } else {
-            self.window.frame = [self collapsedFrame];
+            [self collapseWindow];
         }
         [self.root.view setNeedsLayout];
+        [self.root.view layoutIfNeeded];
     }
 }
 

@@ -6,8 +6,9 @@
 FOUNDATION_EXPORT NSString *YGMConfigFilePath(void);
 FOUNDATION_EXPORT BOOL YGMConfigEnabled(void);
 FOUNDATION_EXPORT BOOL YGMConfigForce(void);
-FOUNDATION_EXPORT NSInteger YGMConfigColumns(void);     // 2 ~ 5，默认 3（设置面板可改并持久化到 NSUserDefaults）
-FOUNDATION_EXPORT BOOL YGMConfigSetColumns(NSInteger columns); // 保存每排数量，2 ~ 5
+FOUNDATION_EXPORT NSInteger YGMConfigColumns(void);          // 0=自动（iPad 横屏6/竖屏5；iPhone 取 conf.columns 默认3），2~6=手动固定
+FOUNDATION_EXPORT BOOL YGMConfigSetColumns(NSInteger columns); // 传 0 恢复自动，2~6 固定每排数量
+FOUNDATION_EXPORT NSInteger YGMConfigFileColumns(void);      // 配置文件里的 columns（2~5，手机自动时使用）
 FOUNDATION_EXPORT CGFloat YGMConfigTileSize(void);      // 72 ~ 150 pt，默认 112
 FOUNDATION_EXPORT BOOL YGMConfigShowName(void);         // 默认 YES
 FOUNDATION_EXPORT CGFloat YGMConfigDim(void);           // 0 ~ 0.8，默认 0.35

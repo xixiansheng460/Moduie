@@ -19,6 +19,9 @@ static const NSInteger kYGMHostMaxDepth = 12;
 @property (nonatomic, strong) YGMWidget *widget;
 @property (nonatomic, assign) NSInteger tickCount;
 @property (nonatomic, assign) BOOL loggedWaiting;
+@property (nonatomic, weak) UITextField *nativeSearchField;
+@property (nonatomic, weak) UIView *nativeSearchBarView;
+@property (nonatomic, copy) NSString *lastNativeSearchQuery;
 @end
 
 @implementation YGMManager
@@ -62,6 +65,9 @@ static const NSInteger kYGMHostMaxDepth = 12;
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self selector:@selector(onSceneOrAppActive:) name:UISceneDidActivateNotification object:nil];
     [nc addObserver:self selector:@selector(onSceneOrAppActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [nc addObserver:self selector:@selector(onNativeSearchTextChanged:) name:UITextFieldTextDidChangeNotification object:nil];
+    [nc addObserver:self selector:@selector(onNativeSearchTextChanged:) name:UITextFieldTextDidEndEditingNotification object:nil];
+    [nc addObserver:self selector:@selector(onNativeSearchTextChanged:) name:@"UISearchBarTextDidChangeNotification" object:nil];
 
     YGMLog(@"管理器启动 | 原版布局=%d 挂件隐藏=%d", self.nativeMode, self.widgetHidden);
 
@@ -74,7 +80,166 @@ static const NSInteger kYGMHostMaxDepth = 12;
     dispatch_async(dispatch_get_main_queue(), ^{
         [self tick];
         [self.gridVC reloadApps];
+        if (self.hostVC && self.gridVC) {
+            [self syncNativeSearchForHostView:self.hostVC.view];
+        }
     });
+}
+
+#pragma mark - LC 原生搜索框对接
+
+- (BOOL)isSearchLikeTextField:(UITextField *)tf {
+    if (!tf) {
+        return NO;
+    }
+    NSString *cls = NSStringFromClass([tf class]);
+    if ([cls containsString:@"Search"]) {
+        return YES;
+    }
+    if ([tf isKindOfClass:[UISearchTextField class]]) {
+        return YES;
+    }
+    NSString *ph = tf.placeholder ?: tf.attributedPlaceholder.string ?: @"";
+    if (ph.length > 0 && ([ph containsString:@"搜索"] || [ph localizedCaseInsensitiveContainsString:@"search"])) {
+        return YES;
+    }
+    return NO;
+}
+
+- (UIView *)findNativeSearchInView:(UIView *)view textField:(UITextField **)outField depth:(NSInteger)depth {
+    if (!view || depth > 14 || view.hidden || view.alpha < 0.01) {
+        return nil;
+    }
+    if (self.gridVC && (view == self.gridVC.view || [view isDescendantOfView:self.gridVC.view])) {
+        return nil;
+    }
+    if (self.returnButton && (view == self.returnButton || [view isDescendantOfView:self.returnButton])) {
+        return nil;
+    }
+    if ([view isKindOfClass:[UISearchBar class]]) {
+        UISearchBar *bar = (UISearchBar *)view;
+        UITextField *tf = nil;
+        for (UIView *sub in bar.subviews) {
+            UITextField *found = [self findNativeSearchInView:sub textField:&tf depth:0];
+            if (found) {
+                break;
+            }
+        }
+        if (outField) {
+            *outField = tf;
+        }
+        return bar;
+    }
+    if ([view isKindOfClass:[UITextField class]] && [self isSearchLikeTextField:(UITextField *)view]) {
+        if (outField) {
+            *outField = (UITextField *)view;
+        }
+        return view;
+    }
+    // 先找 UISearchBar / 搜索样式的输入框（倒序，优先上层）
+    for (UIView *sub in view.subviews.reverseObjectEnumerator) {
+        UITextField *tf = nil;
+        UIView *found = [self findNativeSearchInView:sub textField:&tf depth:depth + 1];
+        if (found) {
+            if (outField) {
+                *outField = tf;
+            }
+            return found;
+        }
+    }
+    return nil;
+}
+
+- (void)registerNativeSearchBar:(UIView *)bar textField:(UITextField *)tf {
+    if (self.nativeSearchField == tf && self.nativeSearchBarView == bar) {
+        return;
+    }
+    BOOL hadOne = (self.nativeSearchField != nil || self.nativeSearchBarView != nil);
+    self.nativeSearchField = tf;
+    self.nativeSearchBarView = bar;
+    self.lastNativeSearchQuery = nil;
+    if (bar || tf) {
+        YGMLog(@"已对接 LC 原生搜索框：%@ / %@", bar ? NSStringFromClass([bar class]) : @"-", tf ? NSStringFromClass([tf class]) : @"-");
+    } else if (hadOne) {
+        YGMLog(@"LC 原生搜索框已不可见，恢复全部应用");
+    }
+    if (tf && self.gridVC) {
+        NSString *text = tf.text ?: @"";
+        self.lastNativeSearchQuery = text;
+        [self.gridVC setSearchQuery:text];
+    }
+}
+
+- (void)syncNativeSearchForHostView:(UIView *)hostView {
+    if (!hostView || !self.gridVC || !self.gridVC.isViewLoaded) {
+        return;
+    }
+    UITextField *tf = nil;
+    UIView *bar = [self findNativeSearchInView:hostView textField:&tf depth:0];
+    if (!bar) {
+        [self registerNativeSearchBar:nil textField:nil];
+        if (self.gridVC.nativeSearchTop != 0.0 || self.gridVC.nativeSearchBottom != 0.0) {
+            self.gridVC.nativeSearchTop = 0.0;
+            self.gridVC.nativeSearchBottom = 0.0;
+            [self.gridVC.view setNeedsLayout];
+        }
+        return;
+    }
+    UIView *anchor = bar ?: tf;
+    if (!anchor.window) {
+        [self registerNativeSearchBar:nil textField:nil];
+        if (self.gridVC.nativeSearchTop != 0.0 || self.gridVC.nativeSearchBottom != 0.0) {
+            self.gridVC.nativeSearchTop = 0.0;
+            self.gridVC.nativeSearchBottom = 0.0;
+            [self.gridVC.view setNeedsLayout];
+        }
+        return;
+    }
+    CGRect r = [anchor convertRect:anchor.bounds toView:self.gridVC.view];
+    CGFloat H = self.gridVC.view.bounds.size.height;
+    // 只接受真实可见且在页面合理区域内的原生搜索框（iPad 顶栏搜索不在宿主视图内，不会命中）
+    if (r.size.height < 8.0 || r.size.width < 30.0 || CGRectGetMaxY(r) <= 0.0 || r.origin.y < -2.0 || r.origin.y > H * 0.5) {
+        [self registerNativeSearchBar:nil textField:nil];
+        if (self.gridVC.nativeSearchTop != 0.0 || self.gridVC.nativeSearchBottom != 0.0) {
+            self.gridVC.nativeSearchTop = 0.0;
+            self.gridVC.nativeSearchBottom = 0.0;
+            [self.gridVC.view setNeedsLayout];
+        }
+        return;
+    }
+    CGFloat top = MAX(0.0, floor(CGRectGetMinY(r)));
+    CGFloat bottom = MIN(H, ceil(CGRectGetMaxY(r)));
+    [self registerNativeSearchBar:bar textField:tf];
+    if (fabs(self.gridVC.nativeSearchTop - top) > 0.5 || fabs(self.gridVC.nativeSearchBottom - bottom) > 0.5) {
+        self.gridVC.nativeSearchTop = top;
+        self.gridVC.nativeSearchBottom = bottom;
+        [self.gridVC.view setNeedsLayout];
+        YGMLog(@"原生搜索框位置更新：top=%.0f bottom=%.0f（%.0fx%.0f）", top, bottom, r.size.width, r.size.height);
+    }
+    if (tf && self.gridVC) {
+        NSString *cur = tf.text ?: @"";
+        if (self.lastNativeSearchQuery == nil || ![cur isEqualToString:self.lastNativeSearchQuery]) {
+            self.lastNativeSearchQuery = cur;
+            [self.gridVC setSearchQuery:cur];
+        }
+    }
+}
+
+- (void)onNativeSearchTextChanged:(NSNotification *)note {
+    if (!self.gridVC) {
+        return;
+    }
+    UITextField *tf = self.nativeSearchField;
+    if (!tf) {
+        return;
+    }
+    BOOL match = (note.object == tf) || (self.nativeSearchBarView && note.object == self.nativeSearchBarView);
+    if (!match) {
+        return;
+    }
+    NSString *text = tf.text ?: @"";
+    self.lastNativeSearchQuery = text;
+    [self.gridVC setSearchQuery:text];
 }
 
 - (UIWindowScene *)activeScene {
@@ -117,6 +282,7 @@ static const NSInteger kYGMHostMaxDepth = 12;
 
     // 2) 主题宫格挂载
     if (self.hostVC && self.gridVC && self.gridVC.view.superview == self.hostVC.view) {
+        [self syncNativeSearchForHostView:self.hostVC.view];
         return;
     }
     if (self.tickCount % 2 != 0) {
@@ -346,6 +512,7 @@ static const NSInteger kYGMHostMaxDepth = 12;
     }
     [grid refreshState];
     [grid reloadApps];
+    [self syncNativeSearchForHostView:hostView];
 
     YGMLog(@"已挂载到应用列表宿主 %@（标题「%@」）| 当前模式=%@ | 宿主安全区 top=%.0f bottom=%.0f",
            NSStringFromClass([host class]),
@@ -392,6 +559,7 @@ static const NSInteger kYGMHostMaxDepth = 12;
         if (!self.nativeMode) {
             [self.gridVC.view.superview bringSubviewToFront:self.gridVC.view];
             [self.gridVC reloadApps];
+            [self syncNativeSearchForHostView:self.gridVC.view.superview];
         }
     }
     if (self.returnButton && self.returnButton.superview) {

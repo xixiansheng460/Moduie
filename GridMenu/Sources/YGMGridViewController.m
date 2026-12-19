@@ -7,8 +7,25 @@
 #import "YGMAppScanner.h"
 #import "YGMManager.h"
 
-@interface YGMGridViewController () <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UITextFieldDelegate>
-@property (nonatomic, strong) UISearchTextField *searchField;
+/// 根视图：在原生搜索框所在的透明条带内放行触摸，让点按直接落到下层 LC 原生搜索框上
+@interface YGMGridRootView : UIView
+@property (nonatomic, assign) CGFloat passThroughTop;
+@property (nonatomic, assign) CGFloat passThroughBottom;
+@end
+@implementation YGMGridRootView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    if (self.passThroughBottom > self.passThroughTop) {
+        if (point.y >= self.passThroughTop && point.y < self.passThroughBottom) {
+            return nil;
+        }
+    }
+    return [super hitTest:point withEvent:event];
+}
+@end
+
+@interface YGMGridViewController () <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout>
+@property (nonatomic, strong) UIView *topMaskView;
+@property (nonatomic, strong) UIView *backdropView;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UIButton *settingsButton;
 @property (nonatomic, strong) UICollectionView *grid;
@@ -21,46 +38,35 @@
 @property (nonatomic, assign) NSInteger scanGeneration;
 @property (nonatomic, assign) CGFloat lastTileW;
 @property (nonatomic, assign) CGSize lastLayoutSize;
+@property (nonatomic, assign) NSUInteger lastColumns;
 @end
 
 @implementation YGMGridViewController
 
 - (void)loadView {
-    UIView *v = [[UIView alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    v.backgroundColor = YGMHexColor(kYGMPaperBG, 1.0);
+    YGMGridRootView *v = [[YGMGridRootView alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    v.backgroundColor = [UIColor clearColor];
     v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.view = v;
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = YGMHexColor(kYGMPaperBG, 1.0);
     self.apps = @[];
     self.filteredApps = @[];
     self.query = @"";
+    self.view.backgroundColor = [UIColor clearColor];
 
-    // 搜索框（补回被铺满后遮住的 LC 原生搜索框）
-    self.searchField = [[UISearchTextField alloc] init];
-    self.searchField.font = [UIFont systemFontOfSize:15.0];
-    self.searchField.textColor = YGMHexColor(kYGMPaperText, 1.0);
-    NSDictionary *placeholderAttrs = @{
-        NSForegroundColorAttributeName: YGMHexColor(kYGMPaperSub, 0.95),
-        NSFontAttributeName: [UIFont systemFontOfSize:15.0],
-    };
-    self.searchField.attributedPlaceholder = [[NSAttributedString alloc] initWithString:@"搜索应用" attributes:placeholderAttrs];
-    self.searchField.backgroundColor = YGMHexColor(0xF3E9D8, 1.0);
-    self.searchField.layer.cornerRadius = 14.0;
-    self.searchField.layer.cornerCurve = kCACornerCurveContinuous;
-    self.searchField.layer.borderWidth = 0.8;
-    self.searchField.layer.borderColor = YGMHexColor(kYGMGold, 0.45).CGColor;
-    self.searchField.returnKeyType = UIReturnKeySearch;
-    self.searchField.clearButtonMode = UITextFieldViewModeWhileEditing;
-    self.searchField.autocorrectionType = UITextAutocorrectionTypeNo;
-    self.searchField.autocapitalizationType = UITextAutocapitalizationTypeNone;
-    self.searchField.tintColor = YGMHexColor(kYGMGold, 1.0);
-    self.searchField.delegate = self;
-    [self.searchField addTarget:self action:@selector(onSearchChanged:) forControlEvents:UIControlEventEditingChanged];
-    [self.view addSubview:self.searchField];
+    // 宣纸底：原生搜索框上方用 topMask 遮住原生大标题，搜索框条带保持透明，
+    // 搜索框下方用 backdrop 铺纸色，保证只露出 LC 原生搜索框。
+    self.topMaskView = [[UIView alloc] init];
+    self.topMaskView.backgroundColor = YGMHexColor(kYGMPaperBG, 1.0);
+    self.topMaskView.hidden = YES;
+    [self.view addSubview:self.topMaskView];
+
+    self.backdropView = [[UIView alloc] init];
+    self.backdropView.backgroundColor = YGMHexColor(kYGMPaperBG, 1.0);
+    [self.view addSubview:self.backdropView];
 
     // 顶部标题
     self.titleLabel = [[UILabel alloc] init];
@@ -70,7 +76,7 @@
     self.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [self.view addSubview:self.titleLabel];
 
-    // 右上角唯一设置按钮（合并：恢复原生 / 显示·隐藏挂件 / 每排 3·4 个）
+    // 右上角唯一设置按钮（合并：恢复原生 / 显示·隐藏挂件 / 每排数量）
     self.settingsButton = [UIButton buttonWithType:UIButtonTypeSystem];
     self.settingsButton.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
     [self.settingsButton setTitle:@"设置" forState:UIControlStateNormal];
@@ -115,41 +121,89 @@
     [self reloadApps];
 }
 
+- (BOOL)isPadLayoutForSize:(CGSize)size {
+    return MIN(size.width, size.height) >= 600.0;
+}
+
+- (NSUInteger)effectiveColumnsForSize:(CGSize)size {
+    NSInteger mode = YGMConfigColumns();
+    if (mode >= 2 && mode <= 6) {
+        return (NSUInteger)mode;
+    }
+    if ([self isPadLayoutForSize:size]) {
+        return (size.width > size.height) ? 6 : 5; // iPad 横屏 6 个 / 竖屏 5 个
+    }
+    NSInteger conf = YGMConfigFileColumns();
+    return (NSUInteger)MAX(2, MIN(5, (int)conf));
+}
+
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect bounds = self.view.bounds;
     CGFloat W = bounds.size.width;
     CGFloat H = bounds.size.height;
     UIEdgeInsets safe = self.view.safeAreaInsets;
-    CGFloat margin = 16.0;
-    CGFloat top = safe.top + 6.0;
-    CGFloat searchH = 40.0;
-    CGFloat titleTop = top + searchH + 8.0;
-    CGFloat titleH = 36.0;
+    BOOL pad = [self isPadLayoutForSize:bounds.size];
 
-    self.searchField.frame = CGRectMake(margin, top, MAX(40.0, W - margin * 2.0), searchH);
+    // 原生搜索框条带（找不到时为 0）
+    CGFloat sTop = MAX(0.0, MIN(self.nativeSearchTop, H));
+    CGFloat sBottom = MAX(0.0, MIN(self.nativeSearchBottom, H));
+    if (sBottom <= sTop + 1.0) {
+        sTop = 0.0;
+        sBottom = 0.0;
+    }
+    YGMGridRootView *root = (YGMGridRootView *)self.view;
+    if ([root isKindOfClass:[YGMGridRootView class]]) {
+        root.passThroughTop = sTop;
+        root.passThroughBottom = sBottom;
+    }
+    if (sTop > 0.0) {
+        self.topMaskView.hidden = NO;
+        self.topMaskView.frame = CGRectMake(0, 0, W, sTop);
+    } else {
+        self.topMaskView.hidden = YES;
+        self.topMaskView.frame = CGRectZero;
+    }
+    self.backdropView.frame = CGRectMake(0, sBottom, W, MAX(0.0, H - sBottom));
 
-    CGFloat settingsW = 68.0;
-    CGFloat settingsH = 32.0;
-    self.settingsButton.frame = CGRectMake(W - margin - settingsW, titleTop + (titleH - settingsH) / 2.0, settingsW, settingsH);
-    self.titleLabel.frame = CGRectMake(margin, titleTop, MAX(40.0, self.settingsButton.frame.origin.x - margin - 10.0), titleH);
+    CGFloat margin = pad ? 32.0 : 16.0;
+    CGFloat headerH = pad ? 44.0 : 36.0;
+    CGFloat contentTop = MAX(safe.top + 6.0, sBottom + 6.0);
+    CGFloat titleTop = contentTop;
 
-    CGFloat gridTop = titleTop + titleH + 6.0;
+    self.titleLabel.font = [UIFont systemFontOfSize:(pad ? 22.0 : 19.0) weight:UIFontWeightHeavy];
+    self.settingsButton.titleLabel.font = [UIFont systemFontOfSize:(pad ? 15.0 : 13.0) weight:UIFontWeightSemibold];
+    CGFloat settingsW = pad ? 78.0 : 68.0;
+    CGFloat settingsH = pad ? 36.0 : 32.0;
+    self.settingsButton.layer.cornerRadius = settingsH / 2.0;
+    self.settingsButton.frame = CGRectMake(W - margin - settingsW, titleTop + (headerH - settingsH) / 2.0, settingsW, settingsH);
+    self.titleLabel.frame = CGRectMake(margin, titleTop, MAX(40.0, self.settingsButton.frame.origin.x - margin - 10.0), headerH);
+
+    CGFloat gridTop = titleTop + headerH + (pad ? 10.0 : 6.0);
     self.grid.frame = CGRectMake(0, gridTop, W, MAX(1.0, H - gridTop));
-    self.grid.contentInset = UIEdgeInsetsMake(8.0, 14.0, safe.bottom + 18.0, 14.0);
 
-    NSUInteger cols = (NSUInteger)MAX(2, MIN(5, (int)YGMConfigColumns()));
+    NSUInteger cols = [self effectiveColumnsForSize:bounds.size];
     BOOL showName = YGMConfigShowName();
-    CGFloat spacing = (cols >= 4) ? 10.0 : 12.0;
-    CGFloat lineSpacing = 14.0;
-    CGFloat gridW = W - 28.0;
-    CGFloat tileW = floor((gridW - spacing * (cols - 1)) / cols);
-    tileW = MIN(tileW, MAX(72.0, MIN(150.0, YGMConfigTileSize())));
-    tileW = MAX(tileW, 54.0);
-    CGFloat tileH = tileW + (showName ? 23.0 : 2.0);
+    CGFloat sideMargin = pad ? 32.0 : 14.0;
+    CGFloat spacing = pad ? 18.0 : ((cols >= 4) ? 10.0 : 12.0);
+    CGFloat lineSpacing = pad ? 24.0 : 14.0;
+    CGFloat gridW = W - sideMargin * 2.0;
+    CGFloat tileW = floor((gridW - spacing * (CGFloat)(cols - 1)) / (CGFloat)cols);
+    if (pad) {
+        tileW = MIN(tileW, 280.0);
+    } else {
+        tileW = MIN(tileW, MAX(72.0, MIN(150.0, YGMConfigTileSize())));
+    }
+    tileW = MAX(tileW, 48.0);
+    CGFloat usedW = tileW * (CGFloat)cols + spacing * (CGFloat)(cols - 1);
+    CGFloat horizontalInset = MAX(sideMargin, floor((W - usedW) / 2.0));
+    CGFloat tileH = tileW + (showName ? (pad ? 27.0 : 23.0) : 2.0);
 
-    if (fabs(tileW - self.lastTileW) > 0.5 || !CGSizeEqualToSize(bounds.size, self.lastLayoutSize)) {
+    self.grid.contentInset = UIEdgeInsetsMake(pad ? 12.0 : 8.0, horizontalInset, safe.bottom + 18.0, horizontalInset);
+
+    if (fabs(tileW - self.lastTileW) > 0.5 || cols != self.lastColumns || !CGSizeEqualToSize(bounds.size, self.lastLayoutSize)) {
         self.lastTileW = tileW;
+        self.lastColumns = cols;
         self.lastLayoutSize = bounds.size;
         self.flowLayout.itemSize = CGSizeMake(tileW, tileH);
         self.flowLayout.minimumInteritemSpacing = spacing;
@@ -158,23 +212,23 @@
         [self.flowLayout invalidateLayout];
     }
 
-    self.emptyLabel.frame = CGRectMake(24.0, gridTop + 90.0, W - 48.0, 40.0);
+    self.emptyLabel.font = [UIFont systemFontOfSize:(pad ? 16.0 : 14.0)];
+    self.emptyLabel.frame = CGRectMake(24.0, gridTop + (pad ? 120.0 : 90.0), W - 48.0, 44.0);
     [self updateEmptyState];
 }
 
 - (void)refreshState {
-    // 顶部按钮已合并为「设置」，这里保留刷新钩子，便于管理器状态变化后统一调用
     self.titleLabel.text = [NSString stringWithFormat:@"%@ · 主题宫格", YGMConfigTitle()];
 }
 
 #pragma mark - 设置面板
 
 - (void)onSettingsTapped {
-    [self.searchField resignFirstResponder];
+    [self.view endEditing:YES];
     YGMManager *manager = [YGMManager shared];
     BOOL native = [manager isNativeMode];
     BOOL hidden = [manager isWidgetHidden];
-    NSInteger cols = YGMConfigColumns();
+    NSInteger mode = YGMConfigColumns();
 
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"%@ · 设置", YGMConfigTitle()]
                                                                    message:nil
@@ -195,19 +249,25 @@
         [weakSelf refreshState];
     }]];
 
-    [sheet addAction:[UIAlertAction actionWithTitle:(cols == 3 ? @"✓ 每排 3 个应用" : @"每排 3 个应用")
+    NSString *autoTitle = [self isPadLayoutForSize:self.view.bounds.size] ? @"自动（横屏 6 / 竖屏 5）" : @"自动（推荐）";
+    [sheet addAction:[UIAlertAction actionWithTitle:((mode == 0) ? [@"✓ " stringByAppendingString:autoTitle] : autoTitle)
                                               style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction *action) {
-        YGMConfigSetColumns(3);
+        YGMConfigSetColumns(0);
         [weakSelf applyColumnChange];
     }]];
-
-    [sheet addAction:[UIAlertAction actionWithTitle:(cols == 4 ? @"✓ 每排 4 个应用" : @"每排 4 个应用")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *action) {
-        YGMConfigSetColumns(4);
-        [weakSelf applyColumnChange];
-    }]];
+    for (NSInteger n = 3; n <= 6; n++) {
+        NSString *title = [NSString stringWithFormat:@"每排 %ld 个应用", (long)n];
+        if (mode == n) {
+            title = [@"✓ " stringByAppendingString:title];
+        }
+        [sheet addAction:[UIAlertAction actionWithTitle:title
+                                                  style:UIAlertActionStyleDefault
+                                                handler:^(UIAlertAction *action) {
+            YGMConfigSetColumns(n);
+            [weakSelf applyColumnChange];
+        }]];
+    }
 
     [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
 
@@ -218,35 +278,37 @@
 
 - (void)applyColumnChange {
     self.lastTileW = 0.0;
+    self.lastColumns = 0;
     self.lastLayoutSize = CGSizeZero;
     [self.view setNeedsLayout];
     [self.view layoutIfNeeded];
     [self.flowLayout invalidateLayout];
     [self.grid reloadData];
-    YGMLog(@"每排应用数量切换为 %ld", (long)YGMConfigColumns());
+    NSInteger mode = YGMConfigColumns();
+    YGMLog(@"每排应用数量切换为 %@（当前 %lu 列，视图 %.0fx%.0f）",
+           mode == 0 ? @"自动" : [NSString stringWithFormat:@"固定 %ld", (long)mode],
+           (unsigned long)self.lastColumns,
+           self.view.bounds.size.width, self.view.bounds.size.height);
 }
 
-#pragma mark - 搜索
+#pragma mark - 搜索（由 LC 原生搜索框驱动）
 
-- (void)onSearchChanged:(UISearchTextField *)sender {
-    [self applyFilter];
-}
-
-- (BOOL)textFieldShouldReturn:(UITextField *)textField {
-    [textField resignFirstResponder];
-    return YES;
-}
-
-- (BOOL)textFieldShouldClear:(UITextField *)textField {
-    dispatch_async(dispatch_get_main_queue(), ^{
+- (void)setSearchQuery:(NSString *)query {
+    NSString *q = [query ?: @"" stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+    if ([q isEqualToString:self.query ?: @""]) {
+        return;
+    }
+    self.query = q;
+    if (self.isViewLoaded) {
         [self applyFilter];
-    });
-    return YES;
+    }
+}
+
+- (NSString *)searchQuery {
+    return self.query ?: @"";
 }
 
 - (void)applyFilter {
-    NSString *q = [self.searchField.text ?: @"" stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    self.query = q ?: @"";
     if (self.query.length == 0) {
         self.filteredApps = self.apps;
     } else {
@@ -299,10 +361,11 @@
             self.apps = apps ?: @[];
             [self applyFilter];
             [self.view setNeedsLayout];
-            YGMLog(@"主题宫格刷新：%lu 个 App（搜索词=「%@」，匹配 %lu 个）",
+            YGMLog(@"主题宫格刷新：%lu 个 App（搜索词=「%@」，匹配 %lu 个；%lu 列）",
                    (unsigned long)self.apps.count,
                    self.query ?: @"",
-                   (unsigned long)self.filteredApps.count);
+                   (unsigned long)self.filteredApps.count,
+                   (unsigned long)self.lastColumns);
         });
     });
 }
@@ -326,7 +389,7 @@
         return;
     }
     YGMAppItem *app = self.filteredApps[indexPath.item];
-    [self.searchField resignFirstResponder];
+    [self.view endEditing:YES];
     YGMLog(@"点击格子：%@（%@）", app.name, app.bundleID);
     __weak typeof(self) weakSelf = self;
     [YGMAppScanner launchApp:app completion:^(BOOL success, NSString *message) {
