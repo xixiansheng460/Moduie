@@ -170,51 +170,169 @@ static const NSInteger kYGMHostMaxDepth = 12;
     }
 }
 
+- (BOOL)isViewEffectivelyVisible:(UIView *)view {
+    if (!view || !view.window || view.hidden || view.alpha < 0.02) {
+        return NO;
+    }
+    UIView *p = view.superview;
+    NSInteger guard = 0;
+    while (p && guard++ < 30) {
+        if (p.hidden || p.alpha < 0.02) {
+            return NO;
+        }
+        p = p.superview;
+    }
+    return YES;
+}
+
+/// 原生搜索框必须真的在窗口里、没有被盖住（hitTest 能命中搜索控件本身或同组小容器）
+- (BOOL)isSearchControlHitTestable:(UIView *)anchor field:(UITextField *)tf {
+    if (![self isViewEffectivelyVisible:anchor]) {
+        return NO;
+    }
+    UIWindow *win = anchor.window;
+    if (!win) {
+        return NO;
+    }
+    UIView *target = tf ?: anchor;
+    CGRect rWin = [target convertRect:target.bounds toView:nil];
+    if (CGRectIsNull(rWin) || CGRectIsEmpty(rWin)) {
+        return NO;
+    }
+    CGRect inter = CGRectIntersection(rWin, win.bounds);
+    if (CGRectIsNull(inter) || inter.size.width < 30.0 || inter.size.height < 8.0) {
+        return NO;
+    }
+    CGPoint center = [target convertPoint:CGPointMake(CGRectGetMidX(target.bounds), CGRectGetMidY(target.bounds)) toView:win];
+    UIView *hit = [win hitTest:center withEvent:nil];
+    // 宫格覆盖在 LC 原生页面之上：判断原生搜索是否可用时临时让宫格不参与命中，
+    // 这样首次挂载（透明条带还没算出来）也能识别到下面的原生搜索框。
+    if (hit && self.gridVC && (hit == self.gridVC.view || [hit isDescendantOfView:self.gridVC.view])) {
+        BOOL wasEnabled = self.gridVC.view.userInteractionEnabled;
+        self.gridVC.view.userInteractionEnabled = NO;
+        hit = [win hitTest:center withEvent:nil];
+        self.gridVC.view.userInteractionEnabled = wasEnabled;
+    }
+    if (!hit) {
+        return NO;
+    }
+    if (hit == anchor || [hit isDescendantOfView:anchor]) {
+        return YES;
+    }
+    // 命中搜索框内部玻璃底板等近邻容器：沿父链往上找搜索控件或搜索样式的小容器
+    UIView *p = hit;
+    NSInteger guard = 0;
+    while (p && guard++ < 6) {
+        if (p == anchor || [anchor isDescendantOfView:p]) {
+            return (p.bounds.size.height > 0.0 && p.bounds.size.height < 320.0);
+        }
+        if ([p isKindOfClass:[UISearchBar class]] || [NSStringFromClass([p class]) containsString:@"Search"]) {
+            return YES;
+        }
+        p = p.superview;
+    }
+    if (self.gridVC && (hit == self.gridVC.view || [hit isDescendantOfView:self.gridVC.view])) {
+        return NO;
+    }
+    return NO;
+}
+
+/// 在宿主视图、导航栏、searchController.searchBar 里找真正可见可交互的原生搜索框
+- (UIView *)findVisibleNativeSearchForHost:(UIViewController *)host field:(UITextField **)outField {
+    NSMutableArray<UIView *> *roots = [NSMutableArray array];
+    if (host.view) {
+        [roots addObject:host.view];
+    }
+    UINavigationController *nav = host.navigationController ?: host.parentViewController.navigationController;
+    if (nav.navigationBar) {
+        [roots addObject:nav.navigationBar];
+    }
+    NSMutableArray<UIViewController *> *vcs = [NSMutableArray array];
+    if (host) [vcs addObject:host];
+    if (host.parentViewController) [vcs addObject:host.parentViewController];
+    if (nav.topViewController) [vcs addObject:nav.topViewController];
+    if (nav) [vcs addObject:nav];
+    for (UIViewController *vc in vcs) {
+        UISearchController *sc = vc.navigationItem.searchController;
+        if (sc && sc.searchBar) {
+            [roots addObject:sc.searchBar];
+        }
+        if (vc.navigationItem.titleView) {
+            [roots addObject:vc.navigationItem.titleView];
+        }
+    }
+    NSMutableSet<NSValue *> *seen = [NSMutableSet set];
+    for (UIView *root in roots) {
+        NSValue *key = [NSValue valueWithNonretainedObject:root];
+        if ([seen containsObject:key]) {
+            continue;
+        }
+        [seen addObject:key];
+        UITextField *tf = nil;
+        UIView *found = [self findNativeSearchInView:root textField:&tf depth:0];
+        if (!found) {
+            continue;
+        }
+        if ([self isSearchControlHitTestable:found field:tf]) {
+            if (outField) {
+                *outField = tf;
+            }
+            return found;
+        }
+    }
+    return nil;
+}
+
+- (void)resetNativeSearchHeights {
+    if (!self.gridVC) {
+        return;
+    }
+    if (self.gridVC.nativeSearchTop != 0.0 || self.gridVC.nativeSearchBottom != 0.0) {
+        self.gridVC.nativeSearchTop = 0.0;
+        self.gridVC.nativeSearchBottom = 0.0;
+        [self.gridVC.view setNeedsLayout];
+    }
+}
+
 - (void)syncNativeSearchForHostView:(UIView *)hostView {
     if (!hostView || !self.gridVC || !self.gridVC.isViewLoaded) {
         return;
     }
     UITextField *tf = nil;
-    UIView *bar = [self findNativeSearchInView:hostView textField:&tf depth:0];
+    UIView *bar = [self findVisibleNativeSearchForHost:self.hostVC field:&tf];
     if (!bar) {
         [self registerNativeSearchBar:nil textField:nil];
-        if (self.gridVC.nativeSearchTop != 0.0 || self.gridVC.nativeSearchBottom != 0.0) {
-            self.gridVC.nativeSearchTop = 0.0;
-            self.gridVC.nativeSearchBottom = 0.0;
-            [self.gridVC.view setNeedsLayout];
-        }
+        [self resetNativeSearchHeights];
+        [self.gridVC setHasNativeSearch:NO];
         return;
     }
-    UIView *anchor = bar ?: tf;
-    if (!anchor.window) {
+    CGRect r = [bar convertRect:bar.bounds toView:self.gridVC.view];
+    CGRect gb = self.gridVC.view.bounds;
+    CGFloat H = gb.size.height;
+    // 落在宫格范围内且位于上半区才裁出透明搜索条带；完全在宫格外面（如导航栏里）则只对接搜索、不偏移
+    BOOL intersectsGrid = CGRectGetMaxY(r) > 1.0 && CGRectGetMinY(r) < H &&
+                          CGRectGetMaxX(r) > 1.0 && CGRectGetMinX(r) < gb.size.width;
+    BOOL stripeOK = intersectsGrid && r.size.height >= 8.0 && r.size.width >= 30.0 &&
+                    r.origin.y >= -2.0 && r.origin.y <= H * 0.55 && CGRectGetMaxY(r) <= H + 1.0;
+    if (intersectsGrid && !stripeOK) {
         [self registerNativeSearchBar:nil textField:nil];
-        if (self.gridVC.nativeSearchTop != 0.0 || self.gridVC.nativeSearchBottom != 0.0) {
-            self.gridVC.nativeSearchTop = 0.0;
-            self.gridVC.nativeSearchBottom = 0.0;
-            [self.gridVC.view setNeedsLayout];
-        }
+        [self resetNativeSearchHeights];
+        [self.gridVC setHasNativeSearch:NO];
         return;
     }
-    CGRect r = [anchor convertRect:anchor.bounds toView:self.gridVC.view];
-    CGFloat H = self.gridVC.view.bounds.size.height;
-    // 只接受真实可见且在页面合理区域内的原生搜索框（iPad 顶栏搜索不在宿主视图内，不会命中）
-    if (r.size.height < 8.0 || r.size.width < 30.0 || CGRectGetMaxY(r) <= 0.0 || r.origin.y < -2.0 || r.origin.y > H * 0.5) {
-        [self registerNativeSearchBar:nil textField:nil];
-        if (self.gridVC.nativeSearchTop != 0.0 || self.gridVC.nativeSearchBottom != 0.0) {
-            self.gridVC.nativeSearchTop = 0.0;
-            self.gridVC.nativeSearchBottom = 0.0;
-            [self.gridVC.view setNeedsLayout];
-        }
-        return;
+    CGFloat top = 0.0;
+    CGFloat bottom = 0.0;
+    if (stripeOK) {
+        top = MAX(0.0, floor(CGRectGetMinY(r)));
+        bottom = MIN(H, ceil(CGRectGetMaxY(r)));
     }
-    CGFloat top = MAX(0.0, floor(CGRectGetMinY(r)));
-    CGFloat bottom = MIN(H, ceil(CGRectGetMaxY(r)));
     [self registerNativeSearchBar:bar textField:tf];
+    [self.gridVC setHasNativeSearch:YES];
     if (fabs(self.gridVC.nativeSearchTop - top) > 0.5 || fabs(self.gridVC.nativeSearchBottom - bottom) > 0.5) {
         self.gridVC.nativeSearchTop = top;
         self.gridVC.nativeSearchBottom = bottom;
         [self.gridVC.view setNeedsLayout];
-        YGMLog(@"原生搜索框位置更新：top=%.0f bottom=%.0f（%.0fx%.0f）", top, bottom, r.size.width, r.size.height);
+        YGMLog(@"原生搜索框位置更新：top=%.0f bottom=%.0f（%.0fx%.0f，%@）", top, bottom, r.size.width, r.size.height, stripeOK ? @"宫格内条带" : @"宫格外导航栏");
     }
     if (tf && self.gridVC) {
         NSString *cur = tf.text ?: @"";
@@ -510,6 +628,7 @@ static const NSInteger kYGMHostMaxDepth = 12;
     } else {
         [hostView bringSubviewToFront:gridView];
     }
+    [grid setBackgroundPlaybackActive:!self.nativeMode];
     [grid refreshState];
     [grid reloadApps];
     [self syncNativeSearchForHostView:hostView];
@@ -556,6 +675,7 @@ static const NSInteger kYGMHostMaxDepth = 12;
 - (void)applyLayoutMode {
     if (self.gridVC && self.gridVC.view.superview) {
         self.gridVC.view.hidden = self.nativeMode;
+        [self.gridVC setBackgroundPlaybackActive:!self.nativeMode];
         if (!self.nativeMode) {
             [self.gridVC.view.superview bringSubviewToFront:self.gridVC.view];
             [self.gridVC reloadApps];

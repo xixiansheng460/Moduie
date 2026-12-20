@@ -15,4 +15,10 @@
 /// 接收 LC 原生搜索框的搜索词，按名称 / bundle id 过滤宫格
 - (void)setSearchQuery:(NSString *)query;
 - (NSString *)searchQuery;
+/// 是否检测到可见的原生搜索框（NO 时显示宫格自带搜索条兜底）
+- (void)setHasNativeSearch:(BOOL)available;
+/// 切回原版布局 / 切回主题宫格时暂停或恢复背景视频
+- (void)setBackgroundPlaybackActive:(BOOL)active;
+/// 重新读取并加载自定义背景配置
+- (void)refreshBackground;
 @end

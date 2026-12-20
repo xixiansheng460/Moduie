@@ -151,3 +151,95 @@ NSString *YGMConfigTitle(void) {
     NSString *value = YGMConfValue(@"title");
     return value.length ? value : @"有兽焉";
 }
+
+#pragma mark - 自定义背景
+
+static NSString *const kYGMBackgroundPathKey = @"YSYGridMenu.bgPath";
+static NSString *const kYGMBackgroundKindKey = @"YSYGridMenu.bgKind";
+static NSString *const kYGMBackgroundScrimKey = @"YSYGridMenu.bgScrim";
+
+NSString *YGMConfigBackgroundDir(void) {
+    NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+    if (docs.length == 0) {
+        docs = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
+    }
+    return [docs stringByAppendingPathComponent:@"YSYGridMenu"];
+}
+
+NSString *YGMConfigBackgroundPath(void) {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSString *name = [ud stringForKey:kYGMBackgroundPathKey];
+    if (name.length == 0) {
+        return nil;
+    }
+    // 只接受文件名，避免路径穿越
+    name = [name lastPathComponent];
+    NSString *path = [YGMConfigBackgroundDir() stringByAppendingPathComponent:name];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:path]) {
+        return nil;
+    }
+    return path;
+}
+
+NSString *YGMConfigBackgroundKind(void) {
+    NSString *path = YGMConfigBackgroundPath();
+    if (!path) {
+        return nil;
+    }
+    NSString *kind = [[NSUserDefaults standardUserDefaults] stringForKey:kYGMBackgroundKindKey];
+    if ([kind isEqualToString:@"image"] || [kind isEqualToString:@"gif"] || [kind isEqualToString:@"video"]) {
+        return kind;
+    }
+    NSString *ext = path.pathExtension.lowercaseString;
+    if ([ext isEqualToString:@"gif"]) {
+        return @"gif";
+    }
+    if ([ext isEqualToString:@"mp4"] || [ext isEqualToString:@"mov"] || [ext isEqualToString:@"m4v"]) {
+        return @"video";
+    }
+    return @"image";
+}
+
+BOOL YGMConfigHasBackground(void) {
+    return YGMConfigBackgroundPath() != nil;
+}
+
+void YGMConfigSetBackgroundWithPath:(NSString *)path kind:(NSString *)kind {
+    if (path.length == 0 || kind.length == 0) {
+        return;
+    }
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud setObject:[path lastPathComponent] forKey:kYGMBackgroundPathKey];
+    [ud setObject:kind forKey:kYGMBackgroundKindKey];
+    [ud synchronize];
+}
+
+void YGMConfigClearBackground(void) {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSString *old = [ud stringForKey:kYGMBackgroundPathKey];
+    [ud removeObjectForKey:kYGMBackgroundPathKey];
+    [ud removeObjectForKey:kYGMBackgroundKindKey];
+    [ud synchronize];
+    if (old.length > 0) {
+        NSString *path = [YGMConfigBackgroundDir() stringByAppendingPathComponent:[old lastPathComponent]];
+        [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
+    }
+}
+
+CGFloat YGMConfigBackgroundScrim(void) {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    if ([ud objectForKey:kYGMBackgroundScrimKey] == nil) {
+        return 0.35;
+    }
+    CGFloat v = [ud doubleForKey:kYGMBackgroundScrimKey];
+    if (v < 0.0) v = 0.0;
+    if (v > 0.8) v = 0.8;
+    return v;
+}
+
+void YGMConfigSetBackgroundScrim(CGFloat scrim) {
+    if (scrim < 0.0) scrim = 0.0;
+    if (scrim > 0.8) scrim = 0.8;
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud setDouble:scrim forKey:kYGMBackgroundScrimKey];
+}

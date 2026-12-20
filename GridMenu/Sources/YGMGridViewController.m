@@ -6,6 +6,8 @@
 #import "YGMTileCell.h"
 #import "YGMAppScanner.h"
 #import "YGMManager.h"
+#import "YGMBackgroundView.h"
+#import "YGMSettingsSheetViewController.h"
 
 /// 根视图：在原生搜索框所在的透明条带内放行触摸，让点按直接落到下层 LC 原生搜索框上
 @interface YGMGridRootView : UIView
@@ -23,9 +25,14 @@
 }
 @end
 
-@interface YGMGridViewController () <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIContextMenuInteractionDelegate>
+@interface YGMGridViewController () <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIContextMenuInteractionDelegate, YGMSettingsSheetDelegate>
 @property (nonatomic, strong) UIView *topMaskView;
 @property (nonatomic, strong) UIView *backdropView;
+@property (nonatomic, strong) YGMBackgroundView *backgroundView;
+@property (nonatomic, copy) NSString *loadedBackgroundSignature;
+@property (nonatomic, assign) BOOL playbackActive;
+@property (nonatomic, assign) BOOL hasNativeSearch;
+@property (nonatomic, strong) UISearchTextField *fallbackSearchField;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UIButton *settingsButton;
 @property (nonatomic, strong) UICollectionView *grid;
@@ -41,6 +48,22 @@
 @property (nonatomic, assign) NSUInteger lastColumns;
 @end
 
+static NSString *YGMBackgroundKindForExtension(NSString *ext) {
+    NSString *e = ext.lowercaseString ?: @"";
+    if ([e isEqualToString:@"gif"]) {
+        return @"gif";
+    }
+    if ([e isEqualToString:@"jpg"] || [e isEqualToString:@"jpeg"] || [e isEqualToString:@"png"] ||
+        [e isEqualToString:@"heic"] || [e isEqualToString:@"heif"] || [e isEqualToString:@"webp"] ||
+        [e isEqualToString:@"bmp"] || [e isEqualToString:@"tif"] || [e isEqualToString:@"tiff"]) {
+        return @"image";
+    }
+    if ([e isEqualToString:@"mp4"] || [e isEqualToString:@"mov"] || [e isEqualToString:@"m4v"]) {
+        return @"video";
+    }
+    return nil;
+}
+
 @implementation YGMGridViewController
 
 - (void)loadView {
@@ -55,6 +78,8 @@
     self.apps = @[];
     self.filteredApps = @[];
     self.query = @"";
+    self.hasNativeSearch = YES;
+    self.playbackActive = YES;
     self.view.backgroundColor = [UIColor clearColor];
 
     // 宣纸底：原生搜索框上方用 topMask 遮住原生大标题，搜索框条带保持透明，
@@ -67,6 +92,12 @@
     self.backdropView = [[UIView alloc] init];
     self.backdropView.backgroundColor = YGMHexColor(kYGMPaperBG, 1.0);
     [self.view addSubview:self.backdropView];
+
+    // 自定义背景层：位于宣纸底之上、标题/宫格之下
+    self.backgroundView = [[YGMBackgroundView alloc] initWithFrame:CGRectZero];
+    self.backgroundView.hidden = YES;
+    self.backgroundView.scrimAlpha = YGMConfigBackgroundScrim();
+    [self.view addSubview:self.backgroundView];
 
     // 顶部标题
     self.titleLabel = [[UILabel alloc] init];
@@ -88,6 +119,33 @@
     self.settingsButton.layer.borderColor = YGMHexColor(kYGMGold, 0.85).CGColor;
     [self.settingsButton addTarget:self action:@selector(onSettingsTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.settingsButton];
+
+    // 兜底搜索条：仅当没有检测到可用的 LC 原生搜索框时显示
+    self.fallbackSearchField = [[UISearchTextField alloc] initWithFrame:CGRectZero];
+    self.fallbackSearchField.hidden = YES;
+    self.fallbackSearchField.placeholder = @"搜索应用";
+    self.fallbackSearchField.font = [UIFont systemFontOfSize:15.0];
+    self.fallbackSearchField.textColor = YGMHexColor(kYGMPaperText, 1.0);
+    self.fallbackSearchField.backgroundColor = YGMHexColor(0xEFE3CE, 0.96);
+    self.fallbackSearchField.layer.cornerRadius = 19.0;
+    self.fallbackSearchField.layer.cornerCurve = kCACornerCurveContinuous;
+    self.fallbackSearchField.layer.borderWidth = 0.8;
+    self.fallbackSearchField.layer.borderColor = YGMHexColor(kYGMGold, 0.85).CGColor;
+    self.fallbackSearchField.layer.masksToBounds = YES;
+    self.fallbackSearchField.returnKeyType = UIReturnKeySearch;
+    self.fallbackSearchField.autocorrectionType = UITextAutocorrectionTypeNo;
+    self.fallbackSearchField.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    self.fallbackSearchField.clearButtonMode = UITextFieldViewModeWhileEditing;
+    self.fallbackSearchField.leftViewMode = UITextFieldViewModeAlways;
+    UIImageView *magnifier = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]];
+    magnifier.tintColor = YGMHexColor(kYGMPaperSub, 1.0);
+    magnifier.contentMode = UIViewContentModeScaleAspectFit;
+    magnifier.frame = CGRectMake(12.0, 7.0, 18.0, 18.0);
+    UIView *leftWrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 38.0, 32.0)];
+    [leftWrap addSubview:magnifier];
+    self.fallbackSearchField.leftView = leftWrap;
+    [self.fallbackSearchField addTarget:self action:@selector(onFallbackSearchChanged:) forControlEvents:UIControlEventEditingChanged];
+    [self.view addSubview:self.fallbackSearchField];
 
     // 宫格
     self.flowLayout = [[UICollectionViewFlowLayout alloc] init];
@@ -113,6 +171,11 @@
     [self.view addSubview:self.emptyLabel];
 
     [self refreshState];
+    [self refreshBackground];
+}
+
+- (void)dealloc {
+    [self.backgroundView teardown];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -165,6 +228,7 @@
         self.topMaskView.frame = CGRectZero;
     }
     self.backdropView.frame = CGRectMake(0, sBottom, W, MAX(0.0, H - sBottom));
+    self.backgroundView.frame = self.backdropView.frame;
 
     CGFloat margin = pad ? 32.0 : 16.0;
     CGFloat headerH = pad ? 44.0 : 36.0;
@@ -180,6 +244,17 @@
     self.titleLabel.frame = CGRectMake(margin, titleTop, MAX(40.0, self.settingsButton.frame.origin.x - margin - 10.0), headerH);
 
     CGFloat gridTop = titleTop + headerH + (pad ? 10.0 : 6.0);
+    if (!self.hasNativeSearch) {
+        CGFloat searchW = MIN(W - margin * 2.0, pad ? 520.0 : (W - margin * 2.0));
+        searchW = MAX(120.0, searchW);
+        CGFloat searchY = titleTop + headerH + (pad ? 6.0 : 4.0);
+        self.fallbackSearchField.hidden = NO;
+        self.fallbackSearchField.frame = CGRectMake(floor((W - searchW) / 2.0), searchY, searchW, 38.0);
+        gridTop = CGRectGetMaxY(self.fallbackSearchField.frame) + (pad ? 10.0 : 8.0);
+    } else {
+        self.fallbackSearchField.hidden = YES;
+        self.fallbackSearchField.frame = CGRectZero;
+    }
     self.grid.frame = CGRectMake(0, gridTop, W, MAX(1.0, H - gridTop));
 
     NSUInteger cols = [self effectiveColumnsForSize:bounds.size];
@@ -225,55 +300,11 @@
 
 - (void)onSettingsTapped {
     [self.view endEditing:YES];
-    YGMManager *manager = [YGMManager shared];
-    BOOL native = [manager isNativeMode];
-    BOOL hidden = [manager isWidgetHidden];
-    NSInteger mode = YGMConfigColumns();
-
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"%@ · 设置", YGMConfigTitle()]
-                                                                   message:nil
-                                                            preferredStyle:UIAlertControllerStyleActionSheet];
-
-    __weak typeof(self) weakSelf = self;
-    [sheet addAction:[UIAlertAction actionWithTitle:(native ? @"切换到主题宫格" : @"恢复原生布局")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *action) {
-        [[YGMManager shared] toggleLayout];
-        [weakSelf refreshState];
-    }]];
-
-    [sheet addAction:[UIAlertAction actionWithTitle:(hidden ? @"显示小挂件" : @"隐藏小挂件")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *action) {
-        [[YGMManager shared] toggleWidgetVisibility];
-        [weakSelf refreshState];
-    }]];
-
-    NSString *autoTitle = [self isPadLayoutForSize:self.view.bounds.size] ? @"自动（横屏 6 / 竖屏 5）" : @"自动（推荐）";
-    [sheet addAction:[UIAlertAction actionWithTitle:((mode == 0) ? [@"✓ " stringByAppendingString:autoTitle] : autoTitle)
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *action) {
-        YGMConfigSetColumns(0);
-        [weakSelf applyColumnChange];
-    }]];
-    for (NSInteger n = 3; n <= 6; n++) {
-        NSString *title = [NSString stringWithFormat:@"每排 %ld 个应用", (long)n];
-        if (mode == n) {
-            title = [@"✓ " stringByAppendingString:title];
-        }
-        [sheet addAction:[UIAlertAction actionWithTitle:title
-                                                  style:UIAlertActionStyleDefault
-                                                handler:^(UIAlertAction *action) {
-            YGMConfigSetColumns(n);
-            [weakSelf applyColumnChange];
-        }]];
-    }
-
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-
-    sheet.popoverPresentationController.sourceView = self.settingsButton;
-    sheet.popoverPresentationController.sourceRect = self.settingsButton.bounds;
-    [self presentViewController:sheet animated:YES completion:nil];
+    YGMSettingsSheetViewController *sheet = [[YGMSettingsSheetViewController alloc] init];
+    sheet.delegate = self;
+    sheet.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    sheet.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+    [self presentViewController:sheet animated:NO completion:nil];
 }
 
 - (void)applyColumnChange {
@@ -289,6 +320,155 @@
            mode == 0 ? @"自动" : [NSString stringWithFormat:@"固定 %ld", (long)mode],
            (unsigned long)self.lastColumns,
            self.view.bounds.size.width, self.view.bounds.size.height);
+}
+
+#pragma mark - 设置面板回调
+
+- (void)settingsSheetDidSelectColumns:(YGMSettingsSheetViewController *)sheet mode:(NSInteger)mode {
+    [self applyColumnChange];
+}
+
+- (void)settingsSheet:(YGMSettingsSheetViewController *)sheet didChangeBackgroundScrim:(CGFloat)scrim {
+    YGMConfigSetBackgroundScrim(scrim);
+    self.backgroundView.scrimAlpha = scrim;
+}
+
+- (void)settingsSheetDidRequestClearBackground:(YGMSettingsSheetViewController *)sheet {
+    YGMConfigClearBackground();
+    YGMLog(@"已恢复宣纸背景");
+    [self refreshBackground];
+    [sheet refreshFromState];
+}
+
+- (void)settingsSheetDidPickBackgroundURL:(YGMSettingsSheetViewController *)sheet url:(NSURL *)url {
+    if (!url) {
+        return;
+    }
+    YGMLog(@"选择自定义背景：%@", url.lastPathComponent);
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BOOL scoped = [url startAccessingSecurityScopedResource];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSString *ext = url.pathExtension.lowercaseString ?: @"";
+        NSString *kind = YGMBackgroundKindForExtension(ext);
+        NSString *errMsg = nil;
+        BOOL ok = NO;
+        if (!kind) {
+            errMsg = @"不支持的背景格式（支持图片 / GIF / MP4 / MOV）";
+        } else {
+            NSNumber *size = nil;
+            [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+            if (size && size.longLongValue > 400LL * 1024LL * 1024LL) {
+                errMsg = @"背景文件超过 400MB，请换小一点的素材";
+            }
+        }
+        if (!errMsg) {
+            NSString *dir = YGMConfigBackgroundDir();
+            NSError *err = nil;
+            [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+            for (NSString *f in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+                if ([f hasPrefix:@"background."]) {
+                    [fm removeItemAtPath:[dir stringByAppendingPathComponent:f] error:NULL];
+                }
+            }
+            NSString *dst = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"background.%@", ext]];
+            ok = [fm copyItemAtPath:url.path toPath:dst error:&err];
+            if (!ok) {
+                [fm removeItemAtPath:dst error:NULL];
+                ok = [fm copyItemAtPath:url.path toPath:dst error:&err];
+            }
+            if (ok) {
+                YGMConfigSetBackgroundWithPath(dst kind:kind);
+            } else {
+                errMsg = err.localizedDescription ?: @"复制背景文件失败";
+            }
+        }
+        if (scoped) {
+            [url stopAccessingSecurityScopedResource];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            YGMGridViewController *strongSelf = weakSelf;
+            if (!strongSelf) {
+                return;
+            }
+            if (ok) {
+                [strongSelf refreshBackground];
+                YGMLog(@"自定义背景已应用：kind=%@", kind);
+            } else {
+                YGMLog(@"自定义背景导入失败：%@", errMsg ?: @"未知错误");
+                [strongSelf showAlertWithTitle:@"背景导入失败" message:errMsg ?: @"未知错误"];
+            }
+            if ([strongSelf.presentedViewController isKindOfClass:[YGMSettingsSheetViewController class]]) {
+                [(YGMSettingsSheetViewController *)strongSelf.presentedViewController refreshFromState];
+            }
+        });
+    });
+}
+
+#pragma mark - 自定义背景与搜索兜底
+
+- (void)refreshBackground {
+    if (!self.isViewLoaded) {
+        return;
+    }
+    NSString *path = YGMConfigBackgroundPath();
+    NSString *kind = path ? YGMConfigBackgroundKind() : nil;
+    NSTimeInterval modTime = 0.0;
+    if (path) {
+        NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil];
+        modTime = [attrs[NSFileModificationDate] timeIntervalSince1970];
+    }
+    NSString *sig = path ? [NSString stringWithFormat:@"%@|%@|%.0f", path, kind ?: @"", modTime] : @"";
+    if (self.loadedBackgroundSignature == nil || ![self.loadedBackgroundSignature isEqualToString:sig]) {
+        self.loadedBackgroundSignature = sig;
+        if (path && kind) {
+            self.backgroundView.scrimAlpha = YGMConfigBackgroundScrim();
+            BOOL ok = [self.backgroundView loadBackgroundAtPath:path kind:kind];
+            if (ok) {
+                self.backgroundView.hidden = NO;
+                self.backdropView.backgroundColor = [UIColor clearColor];
+                [self.backgroundView setPlaybackActive:self.playbackActive];
+            } else {
+                [self.backgroundView teardown];
+                self.backgroundView.hidden = YES;
+                self.backdropView.backgroundColor = YGMHexColor(kYGMPaperBG, 1.0);
+            }
+        } else {
+            [self.backgroundView teardown];
+            self.backgroundView.hidden = YES;
+            self.backdropView.backgroundColor = YGMHexColor(kYGMPaperBG, 1.0);
+        }
+        [self.view setNeedsLayout];
+    } else {
+        self.backgroundView.scrimAlpha = YGMConfigBackgroundScrim();
+    }
+}
+
+- (void)setBackgroundPlaybackActive:(BOOL)active {
+    self.playbackActive = active;
+    [self.backgroundView setPlaybackActive:active];
+}
+
+- (void)setHasNativeSearch:(BOOL)available {
+    if (self.hasNativeSearch == available) {
+        return;
+    }
+    self.hasNativeSearch = available;
+    if (available) {
+        self.fallbackSearchField.hidden = YES;
+        YGMLog(@"已对接可见的 LC 原生搜索框，隐藏宫格自带搜索条");
+    } else {
+        self.fallbackSearchField.hidden = NO;
+        if (self.fallbackSearchField.text.length == 0 && self.query.length > 0) {
+            self.fallbackSearchField.text = self.query;
+        }
+        YGMLog(@"未检测到可见的原生搜索框，启用宫格自带搜索条");
+    }
+    [self.view setNeedsLayout];
+}
+
+- (void)onFallbackSearchChanged:(UISearchTextField *)field {
+    [self setSearchQuery:field.text ?: @""];
 }
 
 #pragma mark - 搜索（由 LC 原生搜索框驱动）

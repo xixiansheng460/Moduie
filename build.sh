@@ -69,7 +69,7 @@ cp "$ROOT/docs/使用说明.txt" "$OUT/使用说明.txt"
 # ---------------------------------------------------------------------------
 # 2. YSYGridMenu（有兽焉网格模块，内嵌角色素材）
 # ---------------------------------------------------------------------------
-GVERSION="0.0.5"
+GVERSION="0.0.6"
 GNAME="YSYGridMenu_${GVERSION}"
 GSRC_FILES=()
 while IFS= read -r -d '' file; do
@@ -95,6 +95,9 @@ xcrun --sdk iphoneos clang "${ARCH_FLAGS[@]}" \
   -framework UIKit \
   -framework QuartzCore \
   -framework CoreGraphics \
+  -framework AVFoundation \
+  -framework ImageIO \
+  -framework UniformTypeIdentifiers \
   -I "$ROOT/GridMenu/Sources" \
   -Wl,-sectcreate,__DATA,__ysy_assets,"$OUT/ysy_assets.bin" \
   -o "$OUT/$GNAME.dylib" \
