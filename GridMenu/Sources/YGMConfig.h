@@ -20,7 +20,7 @@ FOUNDATION_EXPORT NSString *YGMConfigBackgroundDir(void);
 FOUNDATION_EXPORT NSString *YGMConfigBackgroundPath(void);   // 绝对路径；没有/文件丢失返回 nil
 FOUNDATION_EXPORT NSString *YGMConfigBackgroundKind(void);   // @"image" / @"gif" / @"video" / nil
 FOUNDATION_EXPORT BOOL YGMConfigHasBackground(void);
-FOUNDATION_EXPORT void YGMConfigSetBackgroundWithPath:(NSString *)path kind:(NSString *)kind;
+FOUNDATION_EXPORT void YGMConfigSetBackgroundWithPath(NSString *path, NSString *mediaKind);
 FOUNDATION_EXPORT void YGMConfigClearBackground(void);
 FOUNDATION_EXPORT CGFloat YGMConfigBackgroundScrim(void);    // 0 ~ 0.8，默认 0.35
 FOUNDATION_EXPORT void YGMConfigSetBackgroundScrim(CGFloat scrim);

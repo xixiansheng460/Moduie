@@ -378,7 +378,7 @@ static NSString *YGMBackgroundKindForExtension(NSString *ext) {
                 ok = [fm copyItemAtPath:url.path toPath:dst error:&err];
             }
             if (ok) {
-                YGMConfigSetBackgroundWithPath(dst kind:kind);
+                YGMConfigSetBackgroundWithPath(dst, kind);
             } else {
                 errMsg = err.localizedDescription ?: @"复制背景文件失败";
             }

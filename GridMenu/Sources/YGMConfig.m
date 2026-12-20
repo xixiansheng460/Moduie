@@ -204,13 +204,13 @@ BOOL YGMConfigHasBackground(void) {
     return YGMConfigBackgroundPath() != nil;
 }
 
-void YGMConfigSetBackgroundWithPath:(NSString *)path kind:(NSString *)kind {
-    if (path.length == 0 || kind.length == 0) {
+void YGMConfigSetBackgroundWithPath(NSString *path, NSString *mediaKind) {
+    if (path.length == 0 || mediaKind.length == 0) {
         return;
     }
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [ud setObject:[path lastPathComponent] forKey:kYGMBackgroundPathKey];
-    [ud setObject:kind forKey:kYGMBackgroundKindKey];
+    [ud setObject:mediaKind forKey:kYGMBackgroundKindKey];
     [ud synchronize];
 }
 
